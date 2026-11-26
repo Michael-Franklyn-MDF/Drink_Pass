@@ -97,7 +97,7 @@ function ScanResult({ result, onNext, onRetry, navigation }) {
     <Screen role="Bartender" className="bartender-screen">
       <div className="screen-content">
         <ScreenTitle>Scan result</ScreenTitle>
-        <div className="scan-result" role="status">
+        <div className="scan-result" data-tone={accepted ? "success" : retry ? "warning" : "blocked"} role="status">
           <span className="scan-symbol" aria-hidden="true">{icon}</span>
           <h2>{title}</h2>
           <p className="scan-primary">{accepted ? order.drink : instruction}</p>
@@ -197,13 +197,14 @@ export default function Bartender() {
   return (
     <Screen role="Bartender" className="bartender-screen">
       <div className="screen-content">
-        {event && <p className="screen-description">{event.name}</p>}
+        {event && <p className="event-name">{event.name}</p>}
         <ScreenTitle description={cameraActive
           ? "Position the guest’s QR code inside the frame."
           : "Allow camera access to scan guest vouchers."}>Scan a voucher</ScreenTitle>
         <div className="scanner-view">
           <video ref={videoRef} muted playsInline aria-label="Camera preview" hidden={!cameraActive} />
           <img className="scanner-guide" src="/assets/scanner-guide.svg" alt="" />
+          {!cameraActive && <span className="scanner-caption">Camera off</span>}
         </div>
         {cameraError && <p className="field-error" role="alert">{cameraError}</p>}
         {scanning && <p className="screen-description" role="status">Checking voucher…</p>}

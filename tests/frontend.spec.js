@@ -13,7 +13,7 @@ async function register(page, identifier = "STF-TEST") {
 }
 
 async function issueCode(page) {
-  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Get voucher" }).click();
   const qr = page.getByRole("img", { name: "Voucher QR code" });
   await expect(qr).toBeVisible();
   const src = await qr.getAttribute("src");
@@ -164,7 +164,7 @@ test("Manager details are prefilled and Staff see the zero-balance screen after 
   await expect(page.getByRole("radio")).toHaveCount(3);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Choose a drink" })).toBeVisible();
-  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Get voucher" }).click();
   await page.getByRole("button", { name: "Simulate successful scan" }).click();
   await expect(page.getByRole("heading", { name: "Voucher redeemed" })).toBeVisible();
   await expect(page.getByRole("dialog").getByText(/drinks left/)).toHaveCount(0);
@@ -173,7 +173,7 @@ test("Manager details are prefilled and Staff see the zero-balance screen after 
   await staff.goto("/staff?demo=1");
   await register(staff, "STF-042");
   for (const remaining of [1, 0]) {
-    await staff.getByRole("button", { name: "Continue" }).click();
+    await staff.getByRole("button", { name: "Get voucher" }).click();
     await staff.getByRole("button", { name: "Simulate successful scan" }).click();
     await expect(staff.getByRole("dialog").getByText(remaining === 1 ? "1 drink left" : "0 drinks left")).toBeVisible();
     await staff.getByRole("button", { name: "Done" }).click();
@@ -275,7 +275,7 @@ test("Guest voucher sheet keeps focus through expiry and can renew the same drin
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(dialog).toHaveCSS("animation-name", "none");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Continue" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Get voucher" })).toBeFocused();
   await expect(page.getByText("5 drinks left")).toBeVisible();
 });
 

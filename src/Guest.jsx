@@ -18,6 +18,7 @@ function Registration({ manager, onRegister, titleRef }) {
   const [validated, setValidated] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const inviteMissing = validated && !invite.trim();
   const details = prefilled ? profile : { ...profile, identifier: identifiers[identifierType] ?? "" };
 
   function field(name) {
@@ -73,7 +74,8 @@ function Registration({ manager, onRegister, titleRef }) {
   return (
     <>
       <div className="screen-content">
-        <ScreenTitle focusRef={titleRef} description={prefilled ? "Pre-filled from your manager QR." : "Register once for this event."}>
+        <ScreenTitle focusRef={titleRef} description={prefilled ? "Pre-filled from your manager QR." : backendMode
+          ? "Use the details on your event’s guest list." : "Register once for this event."}>
           Your details
         </ScreenTitle>
         <form id="registration" className="registration-form" onSubmit={submit} noValidate>
@@ -94,9 +96,13 @@ function Registration({ manager, onRegister, titleRef }) {
           {backendMode && (
             <div className="profile-field">
               <label className="field-label" htmlFor="invite">Invitation code</label>
-              <input className="text-field" id="invite" name="invite" autoComplete="off" required value={invite}
-                aria-invalid={validated && !invite.trim()}
+              <input className="text-field" id="invite" name="invite" autoComplete="off" autoCapitalize="none"
+                spellCheck={false} required value={invite} placeholder="Paste your code"
+                aria-invalid={inviteMissing} aria-describedby={inviteMissing ? "invite-error" : "invite-hint"}
                 onChange={(event) => { setInvite(event.target.value); setError(""); }} />
+              {inviteMissing
+                ? <p className="field-error" id="invite-error">Enter your invitation code.</p>
+                : <p className="field-hint" id="invite-hint">Use the code your event organiser sent you.</p>}
             </div>
           )}
           {prefilled && (
@@ -332,7 +338,7 @@ export default function Guest({ mode, role }) {
       <Screen key="welcome" role={role} className="welcome-screen">
         <div className="welcome-content">
           <img src={`/assets/brand-${mode}.svg`} alt="" width="64" height="64" />
-          {data.event && <p className="screen-description">{data.event.name}</p>}
+          {data.event && <p className="event-name">{data.event.name}</p>}
           <ScreenTitle>Welcome</ScreenTitle>
           <p className="screen-description welcome-description">Choose a drink.<br />Show your pass at the bar.</p>
           {!manager && !backendMode && <div className="welcome-summary">{INITIAL_VOUCHERS} drink vouchers</div>}
@@ -346,7 +352,7 @@ export default function Guest({ mode, role }) {
 
   if (!guest) {
     return (
-      <Screen key="registration" role={role} className="guest-stage">
+      <Screen key="registration" role={role} className="guest-stage registration-screen">
         <Registration manager={manager} onRegister={registerGuest} titleRef={titleRef} />
       </Screen>
     );
@@ -383,7 +389,10 @@ export default function Guest({ mode, role }) {
               <label className="drink-option" key={drink.id}>
                 <input type="radio" name="drink" value={drink.id} checked={drink.id === selection?.id}
                   onChange={() => { setSelectedId(drink.id); setError(""); }} disabled={!canServeDrink(drink)} />
-                <span>{drink.name}{!canServeDrink(drink) && <small> · {drink.stock === 0 ? "Out of stock" : "Unavailable"}</small>}</span>
+                <span className="drink-option-details">
+                  <span>{drink.name}</span>
+                  {!canServeDrink(drink) && <small>{drink.stock === 0 ? "Out of stock" : "Unavailable"}</small>}
+                </span>
                 <span className="radio-indicator" aria-hidden="true" />
               </label>
             ))}
@@ -402,7 +411,7 @@ export default function Guest({ mode, role }) {
         </div>
         <div className="screen-actions">
           <button className="button button-primary" ref={voucherButton} onClick={() => issueVoucher(selection.id)}
-            disabled={busy || !canServeDrink(selection)}>{busy && !activeVoucher ? "Getting your voucher…" : "Continue"}</button>
+            disabled={busy || !canServeDrink(selection)}>{busy && !activeVoucher ? "Getting your voucher…" : "Get voucher"}</button>
         </div>
       </Screen>
       {activeVoucher && <VoucherSheet key={voucher.id} voucher={voucher}

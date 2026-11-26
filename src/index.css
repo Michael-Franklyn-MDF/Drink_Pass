@@ -24,6 +24,8 @@ body {
   --border: #e5e5ea;
   --error: #b42318;
   --focus: #005bb8;
+  --positive: #245543;
+  --positive-surface: #e6f2eb;
   width: 100%;
   max-width: 430px;
   min-height: 100svh;
@@ -41,6 +43,8 @@ body {
   --border: #38383a;
   --error: #ff8a80;
   --focus: #93c7ff;
+  --positive: #b8dfca;
+  --positive-surface: #283c34;
   color-scheme: dark;
 }
 
@@ -69,14 +73,22 @@ body {
   align-items: center;
   min-height: 21px;
   justify-content: space-between;
+  gap: 12px;
   font-size: 17px;
-  font-weight: 700;
+  font-weight: 750;
+  letter-spacing: -.025em;
   line-height: 21px;
 }
 
 .top-bar span:last-child {
-  width: 87px;
-  font-size: 15px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  color: var(--muted);
+  background: var(--subtle);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: normal;
 }
 
 .screen-content {
@@ -85,8 +97,9 @@ body {
 
 .screen-title {
   font-size: clamp(29px, 8.7vw, 34px);
-  font-weight: 700;
-  line-height: 1.2;
+  font-weight: 750;
+  letter-spacing: -.04em;
+  line-height: 1.15;
 }
 
 .screen-description {
@@ -106,20 +119,36 @@ body {
 }
 
 .welcome-content .screen-title {
-  margin-top: 4px;
-  font-size: 36px;
+  margin-top: 13px;
+  font-size: clamp(36px, 11vw, 48px);
+  letter-spacing: -.055em;
+}
+
+.event-name {
+  margin-bottom: 8px;
+  color: var(--positive);
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.welcome-content .event-name {
+  margin: 18px 0 0;
 }
 
 .welcome-description {
-  margin-top: 24px;
+  max-width: 24ch;
+  margin-top: 12px;
+  font-size: 16px;
 }
 
 .welcome-summary {
   margin-top: 29px;
   padding: 16px 17px;
   border-radius: 16px;
-  background: var(--subtle);
-  font-size: 20px;
+  color: var(--positive);
+  background: var(--positive-surface);
+  font-size: 18px;
   font-weight: 700;
 }
 
@@ -170,8 +199,12 @@ button:disabled {
   background: var(--subtle);
 }
 
+.registration-screen .screen-content {
+  margin-top: 23px;
+}
+
 .registration-form {
-  margin-top: 30px;
+  margin-top: 22px;
 }
 
 .profile-field,
@@ -191,11 +224,11 @@ button:disabled {
   min-width: 0;
   min-height: 48px;
   padding: 8px 13px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   border-radius: 11px;
   color: var(--ink);
   background: var(--subtle);
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .text-field::placeholder {
@@ -214,7 +247,7 @@ button:disabled {
 }
 
 .identifier-label {
-  margin: 28px 0 7px;
+  margin: 19px 0 7px;
 }
 
 .segmented-control {
@@ -239,15 +272,22 @@ button:disabled {
 }
 
 .profile-identifier {
-  margin-top: 14px;
+  margin-top: 8px;
 }
 
-.profile-department {
-  margin-top: 30px;
+.profile-department,
+.registration-form .profile-field:has(#invite) {
+  margin-top: 16px;
 }
 
-.manager-theme .profile-department {
-  margin-top: 28px;
+.field-hint {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.registration-form .field-error {
+  margin: 0;
 }
 
 .remaining-count,
@@ -265,7 +305,9 @@ button:disabled {
 
 .remaining-count {
   min-width: 119px;
-  margin-top: 22px;
+  margin-top: 16px;
+  color: var(--positive);
+  background: var(--positive-surface);
 }
 
 .manager-chip {
@@ -285,7 +327,7 @@ button:disabled {
 }
 
 .manager-menu .drink-list {
-  margin-top: clamp(35px, 9.7svh, 83px);
+  margin-top: 25px;
 }
 
 .drink-option {
@@ -330,9 +372,16 @@ button:disabled {
   opacity: 0;
 }
 
+.drink-option-details {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .drink-option small {
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 500;
 }
 
 .radio-indicator {
@@ -448,7 +497,7 @@ body:has(.dialog[open]) {
 }
 
 .live-sheet {
-  min-height: min(597px, 70.1svh);
+  min-height: min(540px, 70.1svh);
 }
 
 .live-sheet h2 {
@@ -461,15 +510,11 @@ body:has(.dialog[open]) {
   align-self: center;
   width: min(248px, 70vw);
   aspect-ratio: 1;
-  margin-top: clamp(18px, 6.5svh, 55px);
+  margin-top: clamp(16px, 3.5svh, 30px);
   border: 1px solid #e5e5ea;
   border-radius: 16px;
   background: #fff;
   color: #1c1c1e;
-}
-
-.manager-theme .voucher-qr {
-  margin-top: clamp(18px, 5svh, 41px);
 }
 
 .voucher-qr img {
@@ -594,7 +639,7 @@ body:has(.dialog[open]) {
   height: 44px;
   place-items: center;
   border-radius: 50%;
-  background: var(--subtle);
+  background: var(--positive-surface);
 }
 
 .success-mark img {
@@ -633,10 +678,11 @@ body:has(.dialog[open]) {
   display: grid;
   height: clamp(240px, 45svh, 383px);
   place-items: center;
-  margin-top: 32px;
+  margin-top: 22px;
   overflow: hidden;
-  border-radius: 18px;
-  background: var(--ink);
+  border: 1px solid #393d3b;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at center, #2b3330, #181b1a);
 }
 
 .scanner-view video {
@@ -652,23 +698,54 @@ body:has(.dialog[open]) {
   pointer-events: none;
 }
 
+.scanner-caption {
+  position: absolute;
+  inset: auto auto 12px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  color: #e3e7e4;
+  background: #181b1a;
+  font-size: 12px;
+  font-weight: 650;
+}
+
 .scan-result {
-  min-height: 286px;
-  margin-top: 35px;
-  padding: 25px 20px 22px;
+  --state-ink: #842b24;
+  --state-surface: #fbebe8;
+  min-height: 240px;
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid var(--border);
   border-radius: 18px;
-  background: var(--subtle);
+  background: var(--state-surface);
+}
+
+.scan-result[data-tone="success"] {
+  --state-ink: var(--positive);
+  --state-surface: var(--positive-surface);
+}
+
+.scan-result[data-tone="warning"] {
+  --state-ink: #76430d;
+  --state-surface: #fcf0df;
 }
 
 .scan-symbol {
-  display: block;
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 36px;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: var(--state-ink);
+  font-size: 23px;
+  font-weight: 750;
+  line-height: 1;
 }
 
 .scan-result h2 {
-  margin: 25px 0 17px;
+  margin: 13px 0 10px;
+  color: var(--state-ink);
   font-size: clamp(24px, 7.13vw, 28px);
   font-weight: 700;
   line-height: 1.2;
@@ -1009,6 +1086,41 @@ body:has(.dialog[open]) {
   .print-orders thead { display: table-header-group; }
   .print-orders tr { break-inside: avoid; }
 }
+.operator-panel .admin-form {
+  margin-top: 21px;
+}
+
+.operator-panel .admin-form .button {
+  margin-top: 5px;
+}
+
+.connection-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+@media screen and (min-width: 800px) {
+  .app-shell:has(.operator-screen) {
+    max-width: none;
+    background: #f5f5f7;
+  }
+
+  .app-shell > .operator-screen {
+    width: min(100%, 510px);
+    max-width: none;
+    margin-inline: auto;
+  }
+
+  .operator-panel {
+    padding: 28px;
+    border: 1px solid var(--border);
+    border-radius: 19px;
+    background: var(--surface);
+    box-shadow: 0 14px 35px #1c1c1e0c;
+  }
+}
+
 .live-sign-out {
   align-self: center;
   margin-block: 0.5rem;

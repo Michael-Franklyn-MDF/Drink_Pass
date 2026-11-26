@@ -7,7 +7,7 @@
     max-width: none;
   }
 
-  .admin-shell > .screen:not(.admin-mobile) {
+  .admin-shell > .screen:not(.admin-mobile, .operator-screen) {
     max-width: 430px;
     margin-inline: auto;
   }
@@ -139,6 +139,9 @@
   }
 
   .desktop-topbar {
+    position: sticky;
+    z-index: 2;
+    top: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -307,10 +310,20 @@
     font-weight: 650;
   }
 
+  select.desktop-control {
+    appearance: none;
+    padding-right: 31px;
+    background-image: linear-gradient(45deg, transparent 50%, #565761 50%),
+      linear-gradient(135deg, #565761 50%, transparent 50%);
+    background-position: right 15px center, right 11px center;
+    background-size: 4px 4px;
+    background-repeat: no-repeat;
+  }
+
   .desktop-button:hover:not(:disabled),
   select.desktop-control:hover {
     border-color: #b8b9c1;
-    background: #f6f6f8;
+    background-color: #f6f6f8;
   }
 
   .desktop-button:disabled {
@@ -539,6 +552,18 @@
     font-weight: 750;
     letter-spacing: .055em;
     text-transform: uppercase;
+  }
+
+  .desktop-table tbody tr:hover {
+    background: #f7f8f7;
+  }
+
+  .desktop-table tbody td {
+    overflow-wrap: anywhere;
+  }
+
+  .desktop-table tbody td strong {
+    font-weight: 700;
   }
 
   .desktop-table tbody tr + tr,

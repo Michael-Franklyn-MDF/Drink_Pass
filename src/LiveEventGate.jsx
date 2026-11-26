@@ -96,9 +96,11 @@ export default function LiveEventGate({ mode, role, children }) {
   }
 
   return (
-    <Screen role={role}>
-      <div className="screen-content">
-        <ScreenTitle>{access === "sign-in" ? `Sign in as ${role}` : "Connect to Drink Pass"}</ScreenTitle>
+    <Screen role={role} className={operator ? "operator-screen" : ""}>
+      <div className={operator ? "screen-content operator-panel" : "screen-content"}>
+        <ScreenTitle description={access === "sign-in" ? "Use the Drink Pass email and password assigned to you." : undefined}>
+          {access === "sign-in" ? `Sign in as ${role}` : "Connect to Drink Pass"}
+        </ScreenTitle>
         {!supabase && <p className="field-error" role="alert">The Supabase project URL and publishable key are required.</p>}
         {supabase && access === "sign-in" && (
           <form className="admin-form" onSubmit={signIn}>
@@ -108,12 +110,14 @@ export default function LiveEventGate({ mode, role, children }) {
             <button className="button button-primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
           </form>
         )}
-        {supabase && (access === "checking" || access === "loading") && <p role="status">Loading live event…</p>}
+        {supabase && (access === "checking" || access === "loading") && <p className="screen-description" role="status">Loading live event…</p>}
         {access === "failed" && (
           <>
             <p className="field-error" role="alert">{error}</p>
-            <button className="button button-secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
-            {operator && <button className="text-link" onClick={signOut}>Sign out</button>}
+            <div className="connection-actions">
+              <button className="button button-secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+              {operator && <button className="text-link" onClick={signOut}>Sign out</button>}
+            </div>
           </>
         )}
       </div>
