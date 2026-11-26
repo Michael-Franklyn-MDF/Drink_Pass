@@ -88,9 +88,9 @@ export default function LiveEventGate({ mode, role, children }) {
   if (access === "ready") {
     return (
       <>
-        {children}
+        {children(mode === "admin" ? signOut : undefined)}
         {error && <p className="field-error" role="alert">Couldn’t refresh Drink Pass. Retrying…</p>}
-        {operator && <button className="text-link live-sign-out" type="button" onClick={signOut}>Sign out</button>}
+        {mode === "bartender" && <button className="text-link live-sign-out" type="button" onClick={signOut}>Sign out</button>}
       </>
     );
   }

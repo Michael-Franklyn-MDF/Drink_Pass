@@ -21,7 +21,7 @@ export function Shell({ role, children }) {
   }, [role]);
 
   return (
-    <main className={`app-shell ${role === "Manager" ? "manager-theme" : ""}`}>
+    <main className={`app-shell ${role === "Manager" ? "manager-theme" : ""}${role === "Admin" ? " admin-shell" : ""}`}>
       {children}
     </main>
   );

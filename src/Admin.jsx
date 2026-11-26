@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   addGuests, backendMode, formatTime, IDENTIFIER_TYPES, INITIAL_VOUCHERS, localDate, useEvent,
 } from "./eventStore.js";
 import BottomNav from "./BottomNav.jsx";
+import AdminDesktop from "./AdminDesktop.jsx";
 import { EventDialog, EventPicker } from "./AdminEventSetup.jsx";
 import StockDialog from "./StockDialog.jsx";
 import { Dialog, Screen, ScreenTitle, TextField } from "./ui.jsx";
@@ -11,6 +12,20 @@ const TABS = { guests: ["Guest list", "Guests"], stock: ["Drinks and stock", "St
 const ADMIN_NAV_TABS = Object.entries(TABS).map(([id, [, label]]) => ({ id, label }));
 const IMPORT_COLUMNS = ["Full name", "Identifier", "Department", "Role", "Identifier type", "Vouchers"];
 const ORDER_COLUMNS = ["Drink", "Guest", "Date", "Time", "Bartender"];
+const desktopViewport = window.matchMedia("(min-width: 800px)");
+
+function subscribeToViewport(onChange) {
+  desktopViewport.addEventListener("change", onChange);
+  return () => desktopViewport.removeEventListener("change", onChange);
+}
+
+function useDesktopViewport() {
+  return useSyncExternalStore(subscribeToViewport, () => desktopViewport.matches);
+}
+
+function orderRow(order) {
+  return [order.drink, order.guest.fullName, localDate(order.scannedAt), formatTime(order.scannedAt), order.bartender];
+}
 
 function ChoiceField({ label, name, options }) {
   return (
@@ -140,29 +155,34 @@ function AdminDialog({ panel, close, notify, defaultVouchers }) {
   );
 }
 
-export default function Admin() {
+export default function Admin({ signOut }) {
   const data = useEvent();
-  const [active, setActive] = useState("guests");
+  const desktop = useDesktopViewport();
+  const [active, setActive] = useState("overview");
+  const mobileSection = active === "overview" ? "guests" : active;
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState(null);
   const [date, setDate] = useState(backendMode ? "all" : "today");
   const [bartender, setBartender] = useState("all");
+  const [orderDrink, setOrderDrink] = useState("");
+  const [orderQuery, setOrderQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const today = localDate(Date.now());
   const dates = [...new Set(data.orders.map((order) => localDate(order.scannedAt)))].sort().reverse();
   const bartenders = [...new Set(data.orders.map((order) => order.bartender))].sort();
-  const orders = data.orders.filter((order) =>
-    (date === "all" || localDate(order.scannedAt) === (date === "today" ? today : date)) &&
-    (bartender === "all" || bartender === order.bartender),
+  const periodOrders = data.orders.filter((order) =>
+    date === "all" || localDate(order.scannedAt) === (date === "today" ? today : date),
+  );
+  const orders = periodOrders.filter((order) =>
+    (bartender === "all" || bartender === order.bartender) &&
+    (!orderDrink || orderDrink === order.drink) &&
+    order.guest.fullName.toLowerCase().includes(orderQuery.trim().toLowerCase()),
   );
   const search = query.trim().toLowerCase();
   const guests = data.guests.filter((guest) => [guest.fullName, guest.identifier, guest.department, guest.role]
     .some((value) => value.toLowerCase().includes(search)));
-  const orderRows = orders.map((order) => [
-    order.drink, order.guest.fullName,
-    localDate(order.scannedAt), formatTime(order.scannedAt), order.bartender,
-  ]);
+  const orderRows = orders.map(orderRow);
 
   async function copyInvite(guest) {
     setNotice("");
@@ -175,11 +195,17 @@ export default function Admin() {
     }
   }
 
-  async function exportSpreadsheet() {
+  function selectSection(section) {
+    setActive(section);
+    setNotice("");
+    setError("");
+  }
+
+  async function exportSpreadsheet(reportOrders = orders) {
     setError("");
     try {
       const eventId = data.event ? `-${data.event.id.slice(0, 8)}` : "";
-      await downloadWorkbook([ORDER_COLUMNS, ...orderRows], `drink-pass-served-drinks${eventId}.xlsx`);
+      await downloadWorkbook([ORDER_COLUMNS, ...reportOrders.map(orderRow)], `drink-pass-served-drinks${eventId}.xlsx`);
     } catch {
       setError("Couldn’t export the spreadsheet. Try again.");
     }
@@ -187,13 +213,31 @@ export default function Admin() {
 
   return (
     <>
-      <Screen role="Admin" className={`admin-screen admin-${active}`}>
+      {desktop ? <AdminDesktop
+        data={data}
+        section={active}
+        onSelect={selectSection}
+        openPanel={(type, drink) => setPanel({ type, drink })}
+        guests={guests}
+        guestSearch={[query, setQuery]}
+        copyInvite={copyInvite}
+        periodOrders={periodOrders}
+        orders={orders}
+        orderFilters={{
+          date, setDate, dates, today, bartender, setBartender, bartenders,
+          orderDrink, setOrderDrink, orderQuery, setOrderQuery,
+        }}
+        exportSpreadsheet={exportSpreadsheet}
+        notice={notice}
+        error={error}
+        signOut={signOut}
+      /> : <Screen role="Admin" className={`admin-mobile admin-screen admin-${mobileSection}`}>
         <div className="screen-content">
           {data.event && (
             <EventPicker event={data.event} events={data.events} onCreate={() => setPanel({ type: "event" })} />
           )}
-          <ScreenTitle>{TABS[active][0]}</ScreenTitle>
-          {active === "guests" && (
+          <ScreenTitle>{TABS[mobileSection][0]}</ScreenTitle>
+          {mobileSection === "guests" && (
             <>
               <div className="admin-search">
                 <input className="text-field" type="search" aria-label="Search guests" placeholder="Search guests"
@@ -216,7 +260,7 @@ export default function Admin() {
               {!guests.length && <p className="screen-description">No guests match your search.</p>}
             </>
           )}
-          {active === "stock" && (
+          {mobileSection === "stock" && (
             <ul className="admin-list">
               {data.drinks.map((drink) => (
                 <li key={drink.id}>
@@ -228,7 +272,7 @@ export default function Admin() {
               {!data.drinks.length && <li>Add a drink to set its starting stock.</li>}
             </ul>
           )}
-          {active === "orders" && (
+          {mobileSection === "orders" && (
             <>
               <div className="admin-filters">
                 <select aria-label="Filter by date" value={date} onChange={(event) => setDate(event.target.value)}>
@@ -256,25 +300,27 @@ export default function Admin() {
           {error && <p className="field-error" role="alert">{error}</p>}
         </div>
         <div className="screen-actions navigation-actions">
-          {active === "orders" && (
+          {mobileSection === "orders" && (
             <div className="export-actions">
               <button className="button button-primary" onClick={() => window.print()}>Export PDF</button>
-              <button className="button button-secondary" onClick={exportSpreadsheet}>Export spreadsheet</button>
+              <button className="button button-secondary" onClick={() => exportSpreadsheet()}>Export spreadsheet</button>
             </div>
           )}
-          <BottomNav label="Admin sections" tabs={ADMIN_NAV_TABS} active={active}
-            onSelect={(id) => { setActive(id); setNotice(""); setError(""); }}
-            add={active === "orders" ? undefined : {
-              label: active === "guests" ? "Add guest" : "Add drink",
-              onClick: () => setPanel({ type: active === "guests" ? "add-guest" : "add-stock" }),
+          <BottomNav label="Admin sections" tabs={ADMIN_NAV_TABS} active={mobileSection}
+            onSelect={selectSection}
+            add={mobileSection === "orders" ? undefined : {
+              label: mobileSection === "guests" ? "Add guest" : "Add drink",
+              onClick: () => setPanel({ type: mobileSection === "guests" ? "add-guest" : "add-stock" }),
             }} />
         </div>
-      </Screen>
-      {active === "orders" && (
+      </Screen>}
+      {!desktop && signOut && <button className="text-link live-sign-out admin-mobile" type="button" onClick={signOut}>Sign out</button>}
+      {mobileSection === "orders" && (
         <section className="print-orders">
           <h1>Drink Pass · Served drinks</h1>
           {data.event && <p>{data.event.name} · {data.event.date}</p>}
-          <p>{date === "today" ? today : date === "all" ? "All dates" : date} · {bartender === "all" ? "All bartenders" : bartender}</p>
+          <p>{date === "today" ? today : date === "all" ? "All dates" : date} · {bartender === "all" ? "All bartenders" : bartender}
+            {orderDrink && ` · ${orderDrink}`}{orderQuery.trim() && " · Guest search applied"}</p>
           <table>
             <thead><tr>{ORDER_COLUMNS.map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
             <tbody>{orderRows.map((row, index) => (

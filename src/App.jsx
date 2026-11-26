@@ -11,12 +11,16 @@ export default function App() {
   const mode = getAppRole();
   const role = mode[0].toUpperCase() + mode.slice(1);
 
-  const screen = mode === "admin" ? <Admin /> : mode === "bartender" ? <Bartender /> : <Guest mode={mode} role={role} />;
+  function renderScreen(signOut) {
+    if (mode === "admin") return <Admin signOut={signOut} />;
+    if (mode === "bartender") return <Bartender />;
+    return <Guest mode={mode} role={role} />;
+  }
 
   return (
     <Shell role={role}>
       <Suspense fallback={<p className="loading" role="status">Loading Drink Pass…</p>}>
-        {backendMode ? <LiveEventGate mode={mode} role={role}>{screen}</LiveEventGate> : screen}
+        {backendMode ? <LiveEventGate mode={mode} role={role}>{renderScreen}</LiveEventGate> : renderScreen()}
       </Suspense>
     </Shell>
   );

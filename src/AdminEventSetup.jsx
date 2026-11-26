@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { INITIAL_VOUCHERS, localDate } from "./eventStore.js";
 import { createEvent } from "./lib/liveEventStore.js";
 import { Dialog, TextField } from "./ui.jsx";
@@ -12,12 +12,13 @@ function eventLink(role, event) {
 }
 
 export function EventPicker({ event, events, onCreate }) {
+  const id = useId();
   return (
     <div className="event-picker">
       <div className="event-picker-controls">
         <div className="admin-field">
-          <label className="field-label" htmlFor="admin-event">Event</label>
-          <select id="admin-event" className="text-field" value={event.id} onChange={({ target }) => {
+          <label className="field-label" htmlFor={id}>Event</label>
+          <select id={id} className="text-field" value={event.id} onChange={({ target }) => {
             const selected = events.find(({ id }) => id === target.value);
             if (selected) window.location.assign(eventLink("admin", selected));
           }}>
