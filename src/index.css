@@ -346,15 +346,165 @@ body:has(.dialog[open]) {
 }
 
 
-.admin-screen {
-  height: 100svh;
+.admin-shell {
+  position: relative;
+  max-width: none;
+  background: #f5f5f7;
 }
 
-.admin-screen .screen-content {
-  min-height: 110px;
-  overflow-y: auto;
-  scrollbar-width: thin;
+.admin-shell > .screen {
+  max-width: 480px;
+  margin-inline: auto;
 }
+
+.admin-shell > .admin-access {
+  max-width: none;
+  padding: 0;
+}
+
+.admin-access .top-bar {
+  padding: 20px clamp(22px, 3vw, 40px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.admin-access .top-bar span:last-child { width: auto; }
+
+.admin-access .screen-content {
+  width: min(480px, calc(100% - 48px));
+  margin: clamp(32px, 10vh, 100px) auto;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.admin-screen {
+  display: grid;
+  grid-template-columns: clamp(168px, 16vw, 224px) minmax(0, 1fr);
+  min-height: 100svh;
+}
+
+.admin-sidebar {
+  background: #171719;
+  color: white;
+  padding: 24px 16px;
+}
+
+.admin-brand {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px 22px;
+  border-bottom: 1px solid #333336;
+}
+
+.admin-brand strong { font-size: 19px; }
+.admin-brand span { font-size: 13px; color: #c0c0c5; }
+
+.admin-sidebar nav {
+  display: grid;
+  gap: 6px;
+  margin-top: 18px;
+}
+
+.admin-sidebar nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.admin-sidebar nav button:hover,
+.admin-sidebar nav button[aria-current="page"] { background: #303033; }
+
+.admin-sidebar nav img {
+  width: 19px;
+  height: 19px;
+  filter: brightness(0) invert(1);
+}
+
+.admin-workspace-bar {
+  padding: 19px 110px 19px clamp(22px, 3vw, 40px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.admin-workspace-bar strong { color: var(--ink); }
+
+.admin-content { padding: 24px clamp(22px, 3vw, 40px) 40px; }
+
+.admin-page-header,
+.admin-page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.admin-page-header { justify-content: space-between; }
+.admin-content .event-picker { max-width: 520px; margin-bottom: 24px; }
+
+.admin-page-actions .button,
+.admin-content .event-picker .button {
+  width: auto;
+  min-height: 40px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.admin-page-actions .button-secondary { background: var(--surface); border: 1px solid var(--border); }
+
+.admin-table-panel {
+  margin-top: 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.admin-table-panel table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+
+.admin-table-panel th,
+.admin-table-panel td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-table-panel thead th { background: #f0f0f3; font-size: 13px; }
+.admin-table-panel tbody tr:last-child > * { border-bottom: 0; }
+.admin-content .card-orders { margin-top: 24px; }
+.admin-content .card-orders h2 { font-size: 18px; font-weight: 700; }
+
+.admin-shell > .live-sign-out {
+  position: absolute;
+  top: 10px;
+  right: clamp(22px, 3vw, 40px);
+  margin: 0;
+}
+
+.admin-shell .dialog {
+  inset: 0;
+  width: min(480px, calc(100% - 32px));
+  margin: auto;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.admin-shell .dialog::after,
+.admin-shell .sheet-handle { display: none; }
 
 .admin-search,
 .admin-filters {
@@ -365,18 +515,11 @@ body:has(.dialog[open]) {
 }
 
 .admin-search .text-field {
-  flex: 1;
-}
-
-.admin-search .button {
-  width: auto;
-  padding-inline: 10px;
-}
-
-.admin-search .text-field,
-.admin-search .button {
-  min-height: 44px;
-  border-radius: 12px;
+  max-width: 320px;
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
 }
 
 .admin-filters select {

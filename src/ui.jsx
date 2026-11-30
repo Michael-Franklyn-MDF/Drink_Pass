@@ -21,7 +21,7 @@ export function Shell({ role, children }) {
   }, [role]);
 
   return (
-    <main className="app-shell">
+    <main className={role === "Admin" ? "app-shell admin-shell" : "app-shell"}>
       {children}
     </main>
   );

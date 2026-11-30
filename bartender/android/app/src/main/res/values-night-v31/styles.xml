@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LaunchTheme" parent="DrinkPassWindow">
+        <item name="android:windowBackground">@color/drinkpass_launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/drinkpass_launch_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/drinkpass_system_splash</item>
+    </style>
+</resources>

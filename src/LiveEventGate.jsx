@@ -93,7 +93,7 @@ export default function LiveEventGate({ role, children }) {
   }
 
   return (
-    <Screen role={role}>
+    <Screen role={role} className={role === "Admin" ? "admin-access" : ""}>
       <div className="screen-content">
         <ScreenTitle>{access === "sign-in" ? `Sign in as ${role}` : "Connect to Drink Pass"}</ScreenTitle>
         {!supabase && <p className="field-error" role="alert">The Supabase project URL and publishable key are required.</p>}

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("all screen headers stay near the top across phone heights without a home indicator", async ({ page }) => {
-  for (const role of ["staff", "manager", "bartender", "admin"]) {
+  for (const role of ["staff", "manager", "bartender"]) {
     await page.goto(`/${role}?demo=1`);
 
     const topBar = page.locator(".top-bar");
@@ -15,6 +15,23 @@ test("all screen headers stay near the top across phone heights without a home i
       expect(top).toBeLessThanOrEqual(44);
     }
   }
+});
+
+test("Admin opens a desktop workspace and disables the narrow layout", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.goto("/?role=admin&backend=1");
+  await expect(page.getByRole("heading", { name: "Open Admin on a desktop" })).toBeVisible();
+  await expect(page.getByLabel("Email")).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByRole("heading", { name: "Sign in as Admin" })).toBeVisible();
+  await page.goto("/?role=admin");
+  const workspace = page.getByRole("region", { name: "Admin workspace" });
+  await expect(workspace.getByRole("navigation", { name: "Admin sections" })).toBeVisible();
+  expect((await workspace.boundingBox()).width).toBeGreaterThan(1000);
+  await expect(page.locator(".bottom-nav")).toHaveCount(0);
+  await workspace.getByRole("button", { name: "Orders" }).click();
+  await expect(workspace.getByRole("heading", { name: "Served drinks" })).toBeVisible();
 });
 
 test("bartender scan layout fits the reference and a short phone viewport", async ({ page }) => {

@@ -1,8 +1,33 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-void main() => runApp(DrinkPassApp(backend: DemoBackend()));
+import 'launch_gate.dart';
+import 'launch_palette.dart';
+
+Future<void> main() async {
+  final binding = WidgetsFlutterBinding.ensureInitialized();
+  final launchClaim = claimLaunchReveal();
+  const endpoint = String.fromEnvironment('DRINK_PASS_ENDPOINT');
+  const deviceKey = String.fromEnvironment('DRINK_PASS_DEVICE_KEY');
+  final backend = endpoint.isEmpty
+      ? DemoBackend()
+      : LiveBackend(Uri.parse(endpoint), deviceKey);
+  final showReveal =
+      await launchClaim &&
+      !binding.platformDispatcher.accessibilityFeatures.disableAnimations;
+
+  runApp(
+    DrinkPassApp(
+      backend: backend,
+      launchArtwork: showReveal ? await LaunchArtwork.load() : null,
+    ),
+  );
+}
 
 typedef ScannerBuilder =
     Widget Function(BuildContext context, ValueChanged<String> onScanned);
@@ -33,6 +58,98 @@ typedef ServedDrink = ({String guest, String? staffId, DateTime time});
 abstract interface class BartenderBackend {
   Future<GuestCard> lookup(String qr);
   Future<ServedDrink> redeem(String qr);
+}
+
+class LiveBackend implements BartenderBackend {
+  LiveBackend(this.endpoint, this.deviceKey, {HttpClient? client})
+    : _client = client ?? HttpClient();
+
+  final Uri endpoint;
+  final String deviceKey;
+  final HttpClient _client;
+  final _pending = <String, String>{};
+  final _random = Random.secure();
+
+  String _requestId() {
+    final bytes = List.generate(16, (_) => _random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
+  Future<Map<String, dynamic>> _call(
+    String action,
+    Map<String, String> body,
+  ) async {
+    try {
+      const timeout = Duration(seconds: 12);
+      final request = await _client
+          .postUrl(endpoint.resolve(action))
+          .timeout(timeout);
+      request.headers.contentType = ContentType.json;
+      request.headers.set('X-Drink-Pass-Device-Key', deviceKey);
+      request.write(jsonEncode(body));
+      final response = await request.close().timeout(timeout);
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(timeout);
+      if (response.statusCode >= 500 || response.statusCode == 429) {
+        throw const CardFailure(
+          'Service unavailable. Try again.',
+          retryable: true,
+        );
+      }
+      final data = jsonDecode(text);
+      if (data is Map<String, dynamic> && data['status'] is String) return data;
+    } on Exception {
+      throw const CardFailure(
+        'Connection interrupted. Try again.',
+        retryable: true,
+      );
+    }
+    throw const CardFailure('Service unavailable. Try again.', retryable: true);
+  }
+
+  CardFailure _refusal(Object? status) => CardFailure(switch (status) {
+    'card_expired' => 'This pass has expired',
+    'card_voided' => 'This pass is no longer valid',
+    'no_drinks_left' => 'No drinks left',
+    'cooldown_active' => 'Please wait five minutes between drinks',
+    'already_redeemed' => 'This drink was already confirmed',
+    'unknown_device' => 'This device is not registered',
+    _ => 'Card not recognized',
+  });
+
+  @override
+  Future<GuestCard> lookup(String qr) async {
+    final data = await _call('lookup', {'qr': qr});
+    if (data['status'] != 'eligible') throw _refusal(data['status']);
+    return GuestCard(
+      data['name'] as String,
+      data['staffId'] as String?,
+      data['department'] as String,
+      data['cardType'] == 'gold' ? 'Gold · Manager' : 'Blue · Staff',
+      data['drinksLeft'] as int?,
+    );
+  }
+
+  @override
+  Future<ServedDrink> redeem(String qr) async {
+    final requestId = _pending.putIfAbsent(qr, _requestId);
+    final data = await _call('redeem', {'qr': qr, 'requestId': requestId});
+    _pending.remove(qr);
+    if (data['status'] != 'accepted') throw _refusal(data['status']);
+    return (
+      guest: data['name'] as String,
+      staffId: data['staffId'] as String?,
+      time: DateTime.parse(data['servedAt'] as String).toLocal(),
+    );
+  }
 }
 
 class DemoBackend implements BartenderBackend {
@@ -80,19 +197,28 @@ class DemoBackend implements BartenderBackend {
 }
 
 class DrinkPassApp extends StatelessWidget {
-  const DrinkPassApp({super.key, required this.backend, this.scannerBuilder});
+  const DrinkPassApp({
+    super.key,
+    required this.backend,
+    this.scannerBuilder,
+    this.launchArtwork,
+  });
   final BartenderBackend backend;
   final ScannerBuilder? scannerBuilder;
+  final LaunchArtwork? launchArtwork;
+
+  Widget _scanner(BuildContext context) =>
+      _Bartender(backend: backend, scannerBuilder: scannerBuilder);
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff1c1c1e)),
-      scaffoldBackgroundColor: const Color(0xfffdfdfd),
+      colorScheme: ColorScheme.fromSeed(seedColor: brandCharcoal),
+      scaffoldBackgroundColor: launchBackground,
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xff1c1c1e),
+          backgroundColor: brandCharcoal,
           foregroundColor: Colors.white,
           minimumSize: const Size.fromHeight(52),
           alignment: Alignment.centerLeft,
@@ -103,7 +229,10 @@ class DrinkPassApp extends StatelessWidget {
         ),
       ),
     ),
-    home: _Bartender(backend: backend, scannerBuilder: scannerBuilder),
+    home: switch (launchArtwork) {
+      final artwork? => LaunchGate(artwork: artwork, destination: _scanner),
+      null => Builder(builder: _scanner),
+    },
   );
 }
 
@@ -272,26 +401,120 @@ class _BartenderState extends State<_Bartender> {
     );
   }
 
-  Widget _confirmScreen(GuestCard card) => _Page(
-    heading: 'Confirm drink',
-    body: [
-      Text(
-        card.name,
-        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-      ),
-      if (card.staffId case final id?) Text('Staff ID $id'),
-      Text(card.department),
-      Text(card.type),
-      if (card.drinksLeft case final left?) Text('$left drinks left'),
-    ],
-    actions: [
-      FilledButton(
-        onPressed: card.drinksLeft == 0 ? null : _confirm,
-        child: const Text('Confirm drink'),
-      ),
-      TextButton(onPressed: _next, child: const Text('Scan another card')),
-    ],
-  );
+  Widget _confirmScreen(GuestCard card) {
+    final drinksLeft = card.drinksLeft;
+    final exhausted = drinksLeft == 0;
+
+    return _Page(
+      heading: 'Verify guest',
+      body: [
+        const Text(
+          'Check these details before serving.',
+          style: TextStyle(fontSize: 16, color: Color(0xff555860)),
+        ),
+        const SizedBox(height: 20),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: const Color(0xfff4f5f7),
+            border: Border.all(color: const Color(0xffe2e4e9)),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(color: const Color(0xffdfe2e7)),
+                  borderRadius: BorderRadius.circular(30),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Text(
+                    card.type,
+                    style: const TextStyle(
+                      color: Color(0xff343942),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                card.name,
+                style: const TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w700,
+                  height: 1.15,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 28,
+                runSpacing: 12,
+                children: [
+                  if (card.staffId case final id?)
+                    _GuestDetail(label: 'Staff ID', value: id),
+                  _GuestDetail(label: 'Department', value: card.department),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (drinksLeft != null) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: exhausted
+                  ? const Color(0xfffdebed)
+                  : const Color(0xffeaf2ff),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              switch (drinksLeft) {
+                0 => 'No drinks left',
+                1 => '1 drink left',
+                _ => '$drinksLeft drinks left',
+              },
+              style: TextStyle(
+                color: exhausted
+                    ? const Color(0xff8b1d24)
+                    : const Color(0xff173d72),
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ],
+      actions: [
+        FilledButton(
+          style: FilledButton.styleFrom(
+            alignment: Alignment.center,
+            minimumSize: const Size.fromHeight(56),
+          ),
+          onPressed: exhausted ? null : _confirm,
+          child: Text(
+            'Confirm drink',
+            style: TextStyle(
+              fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          onPressed: _next,
+          child: const Text('Scan another card'),
+        ),
+      ],
+    );
+  }
 
   Widget _result(BuildContext context) {
     final served = _served;
@@ -357,6 +580,30 @@ class _BartenderState extends State<_Bartender> {
   }
 }
 
+class _GuestDetail extends StatelessWidget {
+  const _GuestDetail({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(color: Color(0xff555860), fontSize: 13),
+      ),
+      const SizedBox(height: 3),
+      Text(
+        value,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+    ],
+  );
+}
+
 class _Page extends StatelessWidget {
   const _Page({
     required this.heading,
@@ -377,14 +624,20 @@ class _Page extends StatelessWidget {
           children: [
             const Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              spacing: 12,
               children: [
-                Text(
-                  'Drink Pass',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                Flexible(
+                  child: Text(
+                    'Drink Pass',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                  ),
                 ),
-                Text(
-                  'Bartender',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                Flexible(
+                  child: Text(
+                    'Bartender',
+                    textAlign: TextAlign.end,
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
               ],
             ),

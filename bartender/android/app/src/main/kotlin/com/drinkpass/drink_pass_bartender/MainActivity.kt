@@ -1,5 +1,36 @@
 package com.drinkpass.drink_pass_bartender
 
+import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private companion object {
+        var launchClaimed = false
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.drinkpass.bartender/launch"
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "claimReveal") {
+                val firstLaunch = !launchClaimed
+                launchClaimed = true
+                result.success(firstLaunch)
+            } else {
+                result.notImplemented()
+            }
+        }
+    }
+}

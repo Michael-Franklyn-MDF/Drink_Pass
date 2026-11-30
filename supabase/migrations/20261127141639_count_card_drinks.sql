@@ -1,5 +1,39 @@
 begin;
 
+alter table drink_pass.cards add column expires_at timestamptz;
+alter table drink_pass.redemptions drop constraint redemptions_status_check;
+alter table drink_pass.redemptions add constraint redemptions_status_check check (status in (
+  'accepted', 'unknown_device', 'invalid_signature', 'card_not_found', 'card_voided',
+  'card_expired', 'no_drinks_left', 'cooldown_active', 'already_redeemed', 'drink_unavailable'
+));
+
+-- Hosted signing material stays in Vault. The Edge Function can ask for
+-- verification, and only the database operator can generate signatures here.
+create function drink_pass.qr_signature(p_signed text)
+returns bytea language plpgsql stable set search_path = '' as $$
+declare
+  secret text;
+begin
+  select decrypted_secret into secret from vault.decrypted_secrets
+    where name = 'drink_pass_qr_signing_key';
+  if secret is null then raise exception 'Drink Pass signing key is unavailable.'; end if;
+  return extensions.hmac(convert_to(p_signed, 'UTF8'), decode(secret, 'hex'), 'sha256');
+end;
+$$;
+revoke all on function drink_pass.qr_signature(text) from public, anon, authenticated, service_role;
+
+create function public.drink_pass_verify_qr(p_signed text, p_signature text)
+returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_signed is null or p_signed !~ '^v1\.[0-9a-fA-F-]{36}$'
+    or p_signature is null or p_signature !~ '^[0-9a-f]{64}$' then return false; end if;
+  return extensions.digest(drink_pass.qr_signature(p_signed), 'sha256')
+    = extensions.digest(decode(p_signature, 'hex'), 'sha256');
+end;
+$$;
+revoke all on function public.drink_pass_verify_qr(text, text) from public, anon, authenticated, service_role;
+grant execute on function public.drink_pass_verify_qr(text, text) to service_role;
+
 -- Keep historical drink references and allow new redemptions without a menu item.
 alter table drink_pass.redemptions drop constraint redemptions_check;
 alter table drink_pass.redemptions add constraint accepted_redemption_has_references
@@ -51,6 +85,7 @@ begin
   select * into card from drink_pass.cards where id = p_card and event_id = device.event_id;
   if not found then return jsonb_build_object('status', 'card_not_found'); end if;
   if card.status <> 'active' then return jsonb_build_object('status', 'card_voided'); end if;
+  if card.expires_at <= statement_timestamp() then return jsonb_build_object('status', 'card_expired'); end if;
 
   select * into strict guest from drink_pass.guests where id = card.guest_id;
   if guest.role = 'staff' then
@@ -110,11 +145,12 @@ begin
         -- Always lock guest before card. Card reissue must follow the same order.
         select * into strict guest from drink_pass.guests where id = card.guest_id for update;
         select * into strict card from drink_pass.cards where id = p_card for share;
+        decided_at := clock_timestamp();
         if card.status <> 'active' then
           outcome := 'card_voided';
+        elsif card.expires_at <= decided_at then
+          outcome := 'card_expired';
         else
-          decided_at := clock_timestamp();
-
           select * into latest from drink_pass.redemptions r
             where r.event_id = card.event_id and r.guest_id = guest.id and r.status = 'accepted'
             order by r.server_timestamp desc, r.id desc limit 1;
@@ -173,15 +209,23 @@ declare
   orders jsonb;
   drinks jsonb;
 begin
+  select * into selected from drink_pass.events where id = scope_id;
+  if not found then raise exception 'This event link is no longer valid.'; end if;
+  uses_cards := exists (select 1 from drink_pass.card_events where event_id = scope_id);
+
+  if p_role in ('staff', 'manager') then
+    if uses_cards or selected.digital_vouchers_retired_at is not null then
+      raise exception using message = 'Digital vouchers are unavailable for this event.', errcode = '42501';
+    end if;
+    return drink_pass.drink_pass_state(p_role, p_session, scope_id);
+  end if;
+
   if p_role is null or p_role not in ('admin', 'bartender') or not exists (
     select 1 from drink_pass.operators where user_id = auth.uid() and role = p_role
   ) then
     raise exception using message = 'This account does not have access to this role.', errcode = '42501';
   end if;
 
-  select * into selected from drink_pass.events where id = scope_id;
-  if not found then raise exception 'This event link is no longer valid.'; end if;
-  uses_cards := exists (select 1 from drink_pass.card_events where event_id = scope_id);
   if uses_cards and p_role = 'bartender' then
     raise exception using message = 'Use the Flutter bartender app for this event.', errcode = '42501';
   end if;

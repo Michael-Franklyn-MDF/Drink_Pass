@@ -11,7 +11,7 @@ export function serveCard(action: 'lookup' | 'redeem') {
   const headers = new Headers({ apikey: serviceKey, 'Content-Type': 'application/json' });
   if (!secret) headers.set('Authorization', 'Bearer ' + serviceKey);
 
-  const handler = createCardHandler(action, Deno.env.get('DRINK_PASS_QR_SECRET') ?? '', async (name, params) => {
+  async function rpc(name: string, params: Record<string, string | null>) {
     const response = await fetch(new URL('/rest/v1/rpc/' + name, url), {
       method: 'POST',
       headers,
@@ -20,6 +20,11 @@ export function serveCard(action: 'lookup' | 'redeem') {
     });
     if (!response.ok) throw new Error('Card database request failed.');
     return await response.json();
+  }
+  const verifier = Deno.env.get('DRINK_PASS_QR_SECRET') || (async (signed: string, signature: Uint8Array) => {
+    const hex = Array.from(signature, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return await rpc('drink_pass_verify_qr', { p_signed: signed, p_signature: hex }) === true;
   });
+  const handler = createCardHandler(action, verifier, rpc);
   Deno.serve(handler);
 }

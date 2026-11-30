@@ -2,11 +2,10 @@ import { useState } from "react";
 import {
   addGuests, backendMode, formatTime, IDENTIFIER_TYPES, INITIAL_VOUCHERS, localDate, useEvent,
 } from "./eventStore.js";
-import BottomNav from "./BottomNav.jsx";
 import { EventDialog, EventPicker } from "./AdminEventSetup.jsx";
 import { cardReport, cardReportSheets, COUNT_COLUMNS, DETAIL_COLUMNS } from "./cardReport.js";
 import StockDialog from "./StockDialog.jsx";
-import { Dialog, Screen, ScreenTitle, TextField } from "./ui.jsx";
+import { Dialog, ScreenTitle, TextField } from "./ui.jsx";
 
 const TABS = { guests: ["Guest list", "Guests"], stock: ["Drinks and stock", "Stock"], orders: ["Served drinks", "Orders"] };
 const ADMIN_NAV_TABS = Object.entries(TABS).map(([id, [, label]]) => ({ id, label }));
@@ -197,96 +196,120 @@ export default function Admin() {
 
   return (
     <>
-      <Screen role="Admin" className={`admin-screen admin-${active}`}>
-        <div className="screen-content">
-          {data.event && (
-            <EventPicker event={data.event} events={data.events} onCreate={() => setPanel({ type: "event" })} />
-          )}
-          <ScreenTitle>{TABS[active][0]}</ScreenTitle>
-          {active === "guests" && (
-            <>
-              <div className="admin-search">
-                <input className="text-field" type="search" aria-label="Search guests" placeholder="Search guests"
-                  value={query} onChange={(event) => setQuery(event.target.value)} />
-                <button className="button button-secondary" onClick={() => setPanel({ type: "import" })}>Import</button>
+      <section className={`admin-screen admin-${active}`} aria-label="Admin workspace">
+        <aside className="admin-sidebar">
+          <div className="admin-brand"><strong>Drink Pass</strong><span>Admin workspace</span></div>
+          <nav aria-label="Admin sections">
+            {(cardEvent ? CARD_NAV_TABS : ADMIN_NAV_TABS).map(({ id, label }) => (
+              <button key={id} type="button" aria-current={id === active ? "page" : undefined}
+                onClick={() => { setActive(id); setNotice(""); setError(""); }}>
+                <img src={`/assets/${id}.svg`} alt="" />
+                {label}
+              </button>
+            ))}
+          </nav>
+        </aside>
+        <div className="admin-workspace">
+          <header className="admin-workspace-bar">{data.event?.name ?? "Drink Pass"} / <strong>{TABS[active][0]}</strong></header>
+          <div className="admin-content">
+            {data.event && (
+              <EventPicker event={data.event} events={data.events} onCreate={() => setPanel({ type: "event" })} />
+            )}
+            <div className="admin-page-header">
+              <ScreenTitle>{TABS[active][0]}</ScreenTitle>
+              <div className="admin-page-actions">
+                {active === "guests" && (
+                  <>
+                    <button className="button button-secondary" onClick={() => setPanel({ type: "import" })}>Import</button>
+                    <button className="button button-primary" onClick={() => setPanel({ type: "add-guest" })}>Add guest</button>
+                  </>
+                )}
+                {active === "stock" && (
+                  <button className="button button-primary" onClick={() => setPanel({ type: "add-stock" })}>Add drink</button>
+                )}
+                {active === "orders" && (
+                  <>
+                    <button className="button button-secondary" onClick={() => window.print()}>Export PDF</button>
+                    <button className="button button-primary" onClick={exportSpreadsheet}>Export spreadsheet</button>
+                  </>
+                )}
               </div>
-              <ul className="admin-list">
-                {guests.map((guest) => (
-                  <li key={guest.id}>
-                    {guest.fullName} · {guest.role === "manager" ? "Manager" : `${guest.remaining} left`}
-                  </li>
-                ))}
-              </ul>
-              {!guests.length && <p className="screen-description">No guests match your search.</p>}
-            </>
-          )}
-          {active === "stock" && (
-            <ul className="admin-list">
-              {data.drinks.map((drink) => (
-                <li key={drink.id}>
-                  <button onClick={() => setPanel({ type: "edit-stock", drink })}>
-                    {drink.name} · {drink.stock} {drink.stock === 1 ? "bottle" : "bottles"}
-                  </button>
-                </li>
-              ))}
-              {!data.drinks.length && <li>Add a drink to set its starting stock.</li>}
-            </ul>
-          )}
-          {active === "orders" && (
-            <>
-              <div className="admin-filters">
-                <select aria-label="Filter by date" value={date} onChange={(event) => setDate(event.target.value)}>
-                  <option value="today">Date: Today</option>
-                  <option value="all">Date: All</option>
-                  {dates.filter((item) => item !== today).map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
-                <select aria-label="Filter by bartender" value={bartender} onChange={(event) => setBartender(event.target.value)}>
-                  <option value="all">Bartender: All</option>
-                  {bartenders.map((name) => <option key={name} value={name}>{name}</option>)}
-                </select>
-              </div>
-              {report ? report.map(({ role, title, total, detailRows }) => (
-                <section className="card-orders" key={role} aria-label={title}>
-                  <h2>{title}</h2>
-                  <p>{total} {total === 1 ? "drink" : "drinks"}</p>
-                  <ul className="admin-list order-list">
-                    {detailRows.map(([name, staffId, bartenderName, orderDate, time], index) => (
-                      <li key={index}>
-                        <div>{name}{staffId && ` · ${staffId}`}</div>
-                        <div>{bartenderName} · {orderDate} · {time}</div>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )) : <ul className="admin-list order-list">
-                {orders.map((order) => (
-                  <li key={order.id}>
-                    <div>{order.drink} · {formatTime(order.scannedAt)}</div>
-                    <div>{order.guest.fullName}{order.guest.identifier && ` · ${order.guest.identifier}`}</div>
-                  </li>
-                ))}
-              </ul>}
-              {!orders.length && <p className="screen-description">No served drinks match these filters.</p>}
-            </>
-          )}
-          {notice && <p className="screen-description" role="status">{notice}</p>}
-          {error && <p className="field-error" role="alert">{error}</p>}
-        </div>
-        <div className="screen-actions navigation-actions">
-          {active === "orders" && (
-            <div className="export-actions">
-              <button className="button button-primary" onClick={() => window.print()}>Export PDF</button>
-              <button className="button button-secondary" onClick={exportSpreadsheet}>Export spreadsheet</button>
             </div>
-          )}
-          <BottomNav label="Admin sections" tabs={cardEvent ? CARD_NAV_TABS : ADMIN_NAV_TABS} active={active}
-            onSelect={(id) => { setActive(id); setNotice(""); setError(""); }}
-            add={active === "orders" ? undefined : {
-              label: active === "guests" ? "Add guest" : "Add drink",
-              onClick: () => setPanel({ type: active === "guests" ? "add-guest" : "add-stock" }),
-            }} />
+            {active === "guests" && (
+              <>
+                <div className="admin-search">
+                  <input className="text-field" type="search" aria-label="Search guests" placeholder="Search guests"
+                    value={query} onChange={(event) => setQuery(event.target.value)} />
+                </div>
+                <div className="admin-table-panel">
+                  <table className="admin-table" aria-label="Guests">
+                    <thead><tr>{["Guest name", "Staff ID", "Department", "Guest type", "Balance"]
+                      .map((column) => <th key={column} scope="col">{column === "Staff ID" && !cardEvent ? "Identifier" : column}</th>)}</tr></thead>
+                    <tbody>{guests.map((guest) => (
+                      <tr key={guest.id}>
+                        <th scope="row">{guest.fullName}</th>
+                        <td>{guest.identifier}</td>
+                        <td>{guest.department}</td>
+                        <td>{guest.role === "manager" ? "Manager" : "Staff"}</td>
+                        <td>{guest.role === "manager" ? "Uncapped" : `${guest.remaining} left`}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+                {!guests.length && <p className="screen-description">No guests match your search.</p>}
+              </>
+            )}
+            {active === "stock" && (
+              <ul className="admin-list">
+                {data.drinks.map((drink) => (
+                  <li key={drink.id}>
+                    <button onClick={() => setPanel({ type: "edit-stock", drink })}>
+                      {drink.name} · {drink.stock} {drink.stock === 1 ? "bottle" : "bottles"}
+                    </button>
+                  </li>
+                ))}
+                {!data.drinks.length && <li>Add a drink to set its starting stock.</li>}
+              </ul>
+            )}
+            {active === "orders" && (
+              <>
+                <div className="admin-filters">
+                  <select aria-label="Filter by date" value={date} onChange={(event) => setDate(event.target.value)}>
+                    <option value="today">Date: Today</option>
+                    <option value="all">Date: All</option>
+                    {dates.filter((item) => item !== today).map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                  <select aria-label="Filter by bartender" value={bartender} onChange={(event) => setBartender(event.target.value)}>
+                    <option value="all">Bartender: All</option>
+                    {bartenders.map((name) => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                </div>
+                {report ? report.map(({ role, title, total, detailRows }) => (
+                  <section className="card-orders" key={role} aria-label={title}>
+                    <h2>{title}</h2>
+                    <p>{total} {total === 1 ? "drink" : "drinks"}</p>
+                    {detailRows.length > 0 && (
+                      <div className="admin-table-panel">
+                        <ReportTable columns={DETAIL_COLUMNS} rows={detailRows} />
+                      </div>
+                    )}
+                  </section>
+                )) : <ul className="admin-list order-list">
+                  {orders.map((order) => (
+                    <li key={order.id}>
+                      <div>{order.drink} · {formatTime(order.scannedAt)}</div>
+                      <div>{order.guest.fullName}{order.guest.identifier && ` · ${order.guest.identifier}`}</div>
+                    </li>
+                  ))}
+                </ul>}
+                {!orders.length && <p className="screen-description">No served drinks match these filters.</p>}
+              </>
+            )}
+            {notice && <p className="screen-description" role="status">{notice}</p>}
+            {error && <p className="field-error" role="alert">{error}</p>}
+          </div>
         </div>
-      </Screen>
+      </section>
       {active === "orders" && (
         <section className="print-orders">
           <h1>Drink Pass · Served drinks</h1>

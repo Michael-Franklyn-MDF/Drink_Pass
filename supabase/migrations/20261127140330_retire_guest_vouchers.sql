@@ -1,11 +1,86 @@
 begin;
 
--- Old links and cached web builds can no longer issue or claim a digital voucher.
-drop function if exists public.drink_pass_register(jsonb, uuid, uuid, uuid);
-drop function if exists public.drink_pass_voucher(uuid, text, uuid, uuid);
-drop function if exists public.drink_pass_reset_invite(uuid, uuid);
+-- Installing card support leaves legacy events active. Cutover is a separate,
+-- explicit database operator action with no default event.
+alter table drink_pass.events add column digital_vouchers_retired_at timestamptz;
 
-update drink_pass.vouchers set status = 'cancelled' where status = 'open';
+create function drink_pass.retire_digital_vouchers(p_event uuid)
+returns integer language plpgsql set search_path = '' as $$
+declare
+  cancelled integer;
+begin
+  perform 1 from drink_pass.events where id = p_event for no key update;
+  if not found then raise exception 'Select an existing event to retire digital vouchers.'; end if;
+
+  update drink_pass.events set digital_vouchers_retired_at = clock_timestamp()
+    where id = p_event and digital_vouchers_retired_at is null;
+  update drink_pass.vouchers set status = 'cancelled'
+    where event_id = p_event and status = 'open';
+  get diagnostics cancelled = row_count;
+  return cancelled;
+end;
+$$;
+revoke all on function drink_pass.retire_digital_vouchers(uuid) from public, anon, authenticated, service_role;
+
+-- Serialize legacy writes with retirement and with the existing card-mode trigger.
+create function drink_pass.lock_active_digital_event(p_event uuid)
+returns boolean language plpgsql set search_path = '' as $$
+begin
+  perform 1 from drink_pass.events where id = p_event and digital_vouchers_retired_at is null
+    for no key update;
+  return found and not exists (select 1 from drink_pass.card_events where event_id = p_event);
+end;
+$$;
+revoke all on function drink_pass.lock_active_digital_event(uuid) from public, anon, authenticated, service_role;
+
+-- Retain the legacy implementations for events that still use digital vouchers.
+alter function public.drink_pass_state(text, uuid, uuid) set schema drink_pass;
+alter function public.drink_pass_register(jsonb, uuid, uuid, uuid) set schema drink_pass;
+alter function public.drink_pass_voucher(uuid, text, uuid, uuid) set schema drink_pass;
+alter function public.drink_pass_redeem(uuid, uuid) set schema drink_pass;
+revoke all on function drink_pass.drink_pass_state(text, uuid, uuid),
+  drink_pass.drink_pass_register(jsonb, uuid, uuid, uuid),
+  drink_pass.drink_pass_voucher(uuid, text, uuid, uuid), drink_pass.drink_pass_redeem(uuid, uuid)
+  from public, anon, authenticated, service_role;
+
+create function public.drink_pass_register(p_profile jsonb, p_invite uuid, p_session uuid, p_event uuid default null)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  scope_id uuid := drink_pass.event_id(p_event);
+begin
+  if not drink_pass.lock_active_digital_event(scope_id) then return false; end if;
+  return drink_pass.drink_pass_register(p_profile, p_invite, p_session, scope_id);
+end;
+$$;
+
+create function public.drink_pass_voucher(p_session uuid, p_action text, p_id uuid, p_event uuid default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  scope_id uuid := drink_pass.event_id(p_event);
+begin
+  if not drink_pass.lock_active_digital_event(scope_id) then return null; end if;
+  return drink_pass.drink_pass_voucher(p_session, p_action, p_id, scope_id);
+end;
+$$;
+
+create function public.drink_pass_redeem(p_voucher uuid, p_event uuid default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  scope_id uuid := drink_pass.event_id(p_event);
+begin
+  if not exists (select 1 from drink_pass.operators where user_id = auth.uid() and role = 'bartender') then
+    raise exception using message = 'Bartender access required.', errcode = '42501';
+  end if;
+  if not drink_pass.lock_active_digital_event(scope_id) then return '{"status":"invalid"}'::jsonb; end if;
+  return drink_pass.drink_pass_redeem(p_voucher, scope_id);
+end;
+$$;
+revoke all on function public.drink_pass_register(jsonb, uuid, uuid, uuid),
+  public.drink_pass_voucher(uuid, text, uuid, uuid), public.drink_pass_redeem(uuid, uuid)
+  from public, anon, authenticated;
+grant execute on function public.drink_pass_register(jsonb, uuid, uuid, uuid),
+  public.drink_pass_voucher(uuid, text, uuid, uuid) to anon, authenticated;
+grant execute on function public.drink_pass_redeem(uuid, uuid) to authenticated;
 
 create or replace function drink_pass.event_json(e drink_pass.events)
 returns jsonb language sql stable set search_path = '' as $$
@@ -16,7 +91,7 @@ returns jsonb language sql stable set search_path = '' as $$
   );
 $$;
 
--- Keep the state RPC signature for existing operator clients.
+-- Keep the state RPC signature for existing clients.
 create or replace function public.drink_pass_state(p_role text, p_session uuid default null, p_event uuid default null)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -28,15 +103,23 @@ declare
   orders jsonb;
   drinks jsonb;
 begin
+  select * into selected from drink_pass.events where id = scope_id;
+  if not found then raise exception 'This event link is no longer valid.'; end if;
+  uses_cards := exists (select 1 from drink_pass.card_events where event_id = scope_id);
+
+  if p_role in ('staff', 'manager') then
+    if uses_cards or selected.digital_vouchers_retired_at is not null then
+      raise exception using message = 'Digital vouchers are unavailable for this event.', errcode = '42501';
+    end if;
+    return drink_pass.drink_pass_state(p_role, p_session, scope_id);
+  end if;
+
   if p_role is null or p_role not in ('admin', 'bartender') or not exists (
     select 1 from drink_pass.operators where user_id = auth.uid() and role = p_role
   ) then
     raise exception using message = 'This account does not have access to this role.', errcode = '42501';
   end if;
 
-  select * into selected from drink_pass.events where id = scope_id;
-  if not found then raise exception 'This event link is no longer valid.'; end if;
-  uses_cards := exists (select 1 from drink_pass.card_events where event_id = scope_id);
   if uses_cards and p_role = 'bartender' then
     raise exception using message = 'Use the Flutter bartender app for this event.', errcode = '42501';
   end if;
@@ -87,7 +170,8 @@ begin
   );
 end;
 $$;
-revoke all on function public.drink_pass_state(text, uuid, uuid) from public, anon;
+revoke all on function public.drink_pass_state(text, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.drink_pass_state(text, uuid, uuid) to anon, authenticated;
 
 create function public.drink_pass_card_menu(p_action text, p_values jsonb, p_event uuid)
 returns boolean language plpgsql security definer set search_path = '' as $$

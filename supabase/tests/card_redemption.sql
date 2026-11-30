@@ -12,6 +12,8 @@ declare
   new_card uuid := gen_random_uuid();
   empty_card uuid := gen_random_uuid();
   manager_card uuid := gen_random_uuid();
+  expired_card uuid := gen_random_uuid();
+  expired_guest uuid := gen_random_uuid();
   first_device uuid := gen_random_uuid();
   second_device uuid := gen_random_uuid();
   inactive_device uuid := gen_random_uuid();
@@ -27,10 +29,13 @@ begin
   insert into drink_pass.guests (id, event_id, full_name, identifier, identifier_type, department, role, allowance, remaining)
   values (staff_id, event_id, 'Test Staff', 'staff', 'Staff ID', 'Test', 'staff', 5, 5),
     (empty_id, event_id, 'Empty Guest', 'empty', 'Staff ID', 'Test', 'staff', 0, 0),
-    (manager_id, event_id, 'Test Manager', 'manager', 'Staff ID', 'Test', 'manager', null, null);
+    (manager_id, event_id, 'Test Manager', 'manager', 'Staff ID', 'Test', 'manager', null, null),
+    (expired_guest, event_id, 'Expired Guest', 'expired', 'Staff ID', 'Test', 'staff', 5, 5);
   insert into drink_pass.cards (id, event_id, guest_id, card_type) values
     (staff_card, event_id, staff_id, 'blue'), (empty_card, event_id, empty_id, 'blue'),
     (manager_card, event_id, manager_id, 'gold');
+  insert into drink_pass.cards (id, event_id, guest_id, card_type, expires_at)
+    values (expired_card, event_id, expired_guest, 'blue', statement_timestamp() - interval '1 second');
   insert into drink_pass.devices (id, event_id, label, bartender_name, bar, key_hash, active) values
     (first_device, event_id, 'Phone A', 'Amina', 'Bar 1', first_hash, true),
     (second_device, event_id, 'Phone B', 'Brian', 'Bar 2', second_hash, true),
@@ -51,6 +56,10 @@ begin
      or public.drink_pass_card_redeem(first_hash, gen_random_uuid(), gen_random_uuid())->>'status' is distinct from 'card_not_found'
      or public.drink_pass_card_redeem(first_hash, empty_card, gen_random_uuid())->>'status' is distinct from 'no_drinks_left' then
     raise exception 'Expected clear refusal reasons for invalid inputs';
+  end if;
+  if public.drink_pass_card_lookup(first_hash, expired_card)->>'status' is distinct from 'card_expired'
+     or public.drink_pass_card_redeem(first_hash, expired_card, gen_random_uuid())->>'status' is distinct from 'card_expired' then
+    raise exception 'Expired cards must be refused in both lookup and redemption';
   end if;
 
   served := public.drink_pass_card_redeem(first_hash, staff_card, request_id);

@@ -43,6 +43,7 @@ test("old guest links show physical-card instructions without loading live data"
     await expect(page.getByLabel("Invitation code")).toHaveCount(0);
   }
   expect(rpcCalls).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Guest list" })).toBeVisible();
 });
@@ -82,12 +83,13 @@ test("the rehearsal scanner records one order and Admin exports it", async ({ pa
   await expect(secondBar.getByText("Taylor Demo · Sparkling water")).toBeVisible();
 
   const admin = await context.newPage();
+  await admin.setViewportSize({ width: 1280, height: 800 });
   await admin.goto("/admin");
   await expect(admin.getByRole("button", { name: "Stock" })).toHaveCount(0);
   await admin.getByRole("button", { name: "Orders" }).click();
   await admin.getByLabel("Filter by bartender").selectOption("Bar 2");
-  await expect(admin.locator(".order-list li")).toHaveCount(1);
-  await expect(admin.getByText("Taylor Demo · STF-TEST")).toBeVisible();
+  await expect(admin.getByRole("row", { name: /Taylor Demo.*STF-TEST/ })).toBeVisible();
+  await expect(admin.getByRole("region", { name: "Standard staff" }).getByText("1 drink", { exact: true })).toBeVisible();
   const downloadPromise = admin.waitForEvent("download");
   await admin.getByRole("button", { name: "Export spreadsheet" }).click();
   const download = await downloadPromise;
@@ -107,6 +109,7 @@ test("the rehearsal scanner records one order and Admin exports it", async ({ pa
 });
 
 test("Admin still imports and adds Staff and Manager guests", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/admin");
   const workbook = await writeWorkbook([
     ["Full name", "Identifier", "Department", "Role", "Vouchers"],
@@ -124,8 +127,8 @@ test("Admin still imports and adds Staff and Manager guests", async ({ page }) =
   await panel.getByRole("button", { name: "Import", exact: true }).click();
   await expect(page.getByText("2 imported. 1 duplicates skipped.")).toBeVisible();
   await page.getByRole("searchbox", { name: "Search guests" }).fill("imported");
-  await expect(page.getByText("Imported Demo · 3 left")).toBeVisible();
-  await expect(page.getByText("Imported Manager · Manager")).toBeVisible();
+  await expect(page.getByRole("row", { name: /Imported Demo.*3 left/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Imported Manager.*Manager/ })).toBeVisible();
   await expect(page.getByText("Alex Kamau")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Add guest" }).click();
@@ -135,7 +138,7 @@ test("Admin still imports and adds Staff and Manager guests", async ({ page }) =
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(panel).toBeHidden();
   await page.getByRole("searchbox", { name: "Search guests" }).fill("added");
-  await expect(page.getByText("Added Demo · 5 left")).toBeVisible();
+  await expect(page.getByRole("row", { name: /Added Demo.*5 left/ })).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Stock" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /copy invitation/i })).toHaveCount(0);
@@ -168,6 +171,7 @@ test("the rehearsal bartender can still manage the rehearsal drink list", async 
 });
 
 test("live Admin exports separate counts and order logs for Staff and Managers", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   const event = {
     id: "10000000-1000-4000-8000-000000000001",
     name: "Card event", date: "2026-11-27", usesCards: true, defaultVouchers: 5,
@@ -195,7 +199,7 @@ test("live Admin exports separate counts and order logs for Staff and Managers",
     json: { event, events: [event], guests: [guest], drinks: [], orders },
   }));
   await page.goto("/?backend=1&role=admin&event=" + event.id);
-  await expect(page.getByText("Test Manager · Manager")).toBeVisible();
+  await expect(page.getByRole("row", { name: /Test Manager.*Manager/ })).toBeVisible();
   await expect(page.getByText("Guests use physical cards. Bartenders use the Flutter app.")).toBeVisible();
   await expect(page.getByRole("button", { name: /copy invitation/i })).toHaveCount(0);
   await expect(page.getByRole("link")).toHaveCount(0);

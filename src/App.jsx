@@ -1,10 +1,29 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useSyncExternalStore } from "react";
 import { backendMode } from "./eventStore.js";
 import { getAppRole, Screen, ScreenTitle, Shell } from "./ui.jsx";
 
 const LiveEventGate = lazy(() => import("./LiveEventGate.jsx"));
 const Admin = lazy(() => import("./Admin.jsx"));
 const Bartender = lazy(() => import("./Bartender.jsx"));
+const desktopViewport = window.matchMedia("(min-width: 800px)");
+
+function subscribeToViewport(callback) {
+  desktopViewport.addEventListener("change", callback);
+  return () => desktopViewport.removeEventListener("change", callback);
+}
+
+function DesktopAdmin({ children }) {
+  const desktop = useSyncExternalStore(subscribeToViewport, () => desktopViewport.matches);
+  return desktop ? children : (
+    <Screen role="Admin">
+      <div className="screen-content">
+        <ScreenTitle description="Open this Admin link on a computer or widen your browser window.">
+          Open Admin on a desktop
+        </ScreenTitle>
+      </div>
+    </Screen>
+  );
+}
 
 export default function App() {
   const mode = getAppRole();
@@ -21,11 +40,12 @@ export default function App() {
   }
   const role = mode[0].toUpperCase() + mode.slice(1);
   const screen = mode === "admin" ? <Admin /> : <Bartender />;
+  const operator = backendMode ? <LiveEventGate role={role}>{screen}</LiveEventGate> : screen;
 
   return (
     <Shell role={role}>
       <Suspense fallback={<p className="loading" role="status">Loading Drink Pass…</p>}>
-        {backendMode ? <LiveEventGate role={role}>{screen}</LiveEventGate> : screen}
+        {mode === "admin" ? <DesktopAdmin>{operator}</DesktopAdmin> : operator}
       </Suspense>
     </Shell>
   );
