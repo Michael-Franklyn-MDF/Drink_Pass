@@ -1,13 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'confirmation_store.dart';
 import 'launch_gate.dart';
 import 'launch_palette.dart';
+
+export 'confirmation_store.dart' show ServedDrink;
 
 Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
@@ -53,22 +58,29 @@ class CardFailure implements Exception {
   final bool retryable;
 }
 
-typedef ServedDrink = ({String guest, String? staffId, DateTime time});
-
 abstract interface class BartenderBackend {
   Future<GuestCard> lookup(String qr);
   Future<ServedDrink> redeem(String qr);
 }
 
 class LiveBackend implements BartenderBackend {
-  LiveBackend(this.endpoint, this.deviceKey, {HttpClient? client})
-    : _client = client ?? HttpClient();
+  LiveBackend(
+    this.endpoint,
+    this.deviceKey, {
+    HttpClient? client,
+    ConfirmationStore? store,
+  }) : _client = client ?? HttpClient(),
+       _store = store ?? ConfirmationStore();
 
   final Uri endpoint;
   final String deviceKey;
   final HttpClient _client;
-  final _pending = <String, String>{};
+  final ConfirmationStore _store;
+  late final _scope = sha256
+      .convert(utf8.encode('$endpoint\n$deviceKey'))
+      .toString();
   final _random = Random.secure();
+  bool _confirming = false;
 
   String _requestId() {
     final bytes = List.generate(16, (_) => _random.nextInt(256));
@@ -90,6 +102,7 @@ class LiveBackend implements BartenderBackend {
       final request = await _client
           .postUrl(endpoint.resolve(action))
           .timeout(timeout);
+      request.followRedirects = false;
       request.headers.contentType = ContentType.json;
       request.headers.set('X-Drink-Pass-Device-Key', deviceKey);
       request.write(jsonEncode(body));
@@ -128,26 +141,214 @@ class LiveBackend implements BartenderBackend {
   @override
   Future<GuestCard> lookup(String qr) async {
     final data = await _call('lookup', {'qr': qr});
-    if (data['status'] != 'eligible') throw _refusal(data['status']);
-    return GuestCard(
-      data['name'] as String,
-      data['staffId'] as String?,
-      data['department'] as String,
-      data['cardType'] == 'gold' ? 'Gold · Manager' : 'Blue · Staff',
-      data['drinksLeft'] as int?,
-    );
+    switch (data['status']) {
+      case 'eligible':
+        final name = data['name'];
+        final staffId = data['staffId'];
+        final department = data['department'];
+        final drinksLeft = data['drinksLeft'];
+        if (name is String &&
+            (staffId == null || staffId is String) &&
+            department is String &&
+            (drinksLeft == null || drinksLeft is int)) {
+          return GuestCard(
+            name,
+            staffId as String?,
+            department,
+            data['cardType'] == 'gold' ? 'Gold · Manager' : 'Blue · Staff',
+            drinksLeft as int?,
+          );
+        }
+      case 'card_expired' ||
+          'card_voided' ||
+          'no_drinks_left' ||
+          'cooldown_active' ||
+          'invalid_signature' ||
+          'card_not_found' ||
+          'invalid_request':
+        throw _refusal(data['status']);
+      case 'unknown_device':
+        throw const CardFailure(
+          'This device is not registered',
+          retryable: true,
+        );
+    }
+    throw const CardFailure('Service unavailable. Try again.', retryable: true);
   }
 
+  Future<ScanQueue> readQueue() async =>
+      (await _storage(_store.read)).queue(_scope);
+
+  Future<ScanQueue> queueScan(String qr, DateTime time) => _storage(
+    () => _store.update((current) {
+      final queue = current.queue(_scope);
+      final pending = current.pending;
+      if ((pending?.scope == _scope && pending?.qr == qr) ||
+          queue.scans.any((scan) => scan.qr == qr)) {
+        return (current, queue);
+      }
+      final updated = queue.withScans([...queue.scans, (qr: qr, time: time)]);
+      return (current.withQueue(_scope, updated), updated);
+    }),
+  );
+
+  Future<ScanQueue> dismissScan(QueuedScan scan) => _storage(
+    () => _store.update((current) {
+      final queue = current.queue(_scope);
+      final updated = queue.withScans(
+        queue.scans.where((entry) => entry != scan).toList(),
+      );
+      return (current.withQueue(_scope, updated), updated);
+    }),
+  );
+
+  Future<ScanQueue> finishSync(DateTime time) => _storage(
+    () => _store.update((current) {
+      final updated = ScanQueue(
+        scans: current.queue(_scope).scans,
+        lastSync: time,
+      );
+      return (current.withQueue(_scope, updated), updated);
+    }),
+  );
+
   @override
-  Future<ServedDrink> redeem(String qr) async {
-    final requestId = _pending.putIfAbsent(qr, _requestId);
-    final data = await _call('redeem', {'qr': qr, 'requestId': requestId});
-    _pending.remove(qr);
-    if (data['status'] != 'accepted') throw _refusal(data['status']);
-    return (
-      guest: data['name'] as String,
-      staffId: data['staffId'] as String?,
-      time: DateTime.parse(data['servedAt'] as String).toLocal(),
+  Future<ServedDrink> redeem(String qr) => _confirmation(() async {
+    final pending = (
+      scope: _scope,
+      qr: qr,
+      requestId: _requestId(),
+      served: null,
+    );
+    await _storage(
+      () => _store.update((current) {
+        if (current.pending != null) {
+          throw const CardFailure('Recover the previous confirmation first.');
+        }
+        final queue = current.queue(_scope);
+        final updated = queue.withScans(
+          queue.scans.where((scan) => scan.qr != qr).toList(),
+        );
+        return (current.withQueue(_scope, updated).withPending(pending), null);
+      }),
+    );
+    return _submit(pending);
+  });
+
+  Future<bool> hasPendingConfirmation() async =>
+      (await _storage(_store.read)).pending != null;
+
+  Future<({ScanQueue queue, bool hasPending})> readSession() async {
+    final state = await _storage(_store.read);
+    return (queue: state.queue(_scope), hasPending: state.pending != null);
+  }
+
+  Future<ServedDrink> recoverConfirmation() => _confirmation(() async {
+    final pending = (await _storage(_store.read)).pending;
+    if (pending == null) {
+      throw const CardFailure('There is no saved confirmation.');
+    }
+    return _submit(pending);
+  });
+
+  Future<void> acknowledgeConfirmation() => _confirmation(
+    () => _storage(
+      () => _store.update((current) {
+        if (current.pending?.scope != _scope ||
+            current.pending?.served == null) {
+          throw const CardFailure('Recover the previous confirmation first.');
+        }
+        return (current.withPending(null), null);
+      }),
+    ),
+  );
+
+  Future<T> _confirmation<T>(Future<T> Function() action) async {
+    if (_confirming) {
+      throw const CardFailure('A confirmation is already in progress.');
+    }
+    _confirming = true;
+    try {
+      return await action();
+    } finally {
+      _confirming = false;
+    }
+  }
+
+  Future<T> _storage<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on CardFailure {
+      rethrow;
+    } catch (_) {
+      throw const CardFailure(
+        'Local storage is unavailable. Contact the technical operator if this continues.',
+        retryable: true,
+      );
+    }
+  }
+
+  Future<ServedDrink> _submit(PendingConfirmation pending) async {
+    if (pending.scope != _scope) {
+      throw const CardFailure(
+        'Restore the original device configuration with the technical operator to recover this confirmation.',
+        retryable: true,
+      );
+    }
+    if (pending.served case final result?) return result;
+    final data = await _call('redeem', {
+      'qr': pending.qr,
+      'requestId': pending.requestId,
+    });
+    switch (data['status']) {
+      case 'accepted':
+        final name = data['name'];
+        final staffId = data['staffId'];
+        final stamp = data['servedAt'];
+        final time = stamp is String ? DateTime.tryParse(stamp) : null;
+        if (name is String &&
+            (staffId == null || staffId is String) &&
+            time != null) {
+          final result = (
+            guest: name,
+            staffId: staffId as String?,
+            time: time.toLocal(),
+          );
+          await _storage(
+            () => _store.update(
+              (current) => (
+                current.withPending((
+                  scope: pending.scope,
+                  qr: pending.qr,
+                  requestId: pending.requestId,
+                  served: result,
+                )),
+                null,
+              ),
+            ),
+          );
+          return result;
+        }
+      case 'card_expired' ||
+          'card_voided' ||
+          'no_drinks_left' ||
+          'cooldown_active' ||
+          'already_redeemed' ||
+          'invalid_signature' ||
+          'card_not_found':
+        await _storage(
+          () => _store.update((current) => (current.withPending(null), null)),
+        );
+        throw _refusal(data['status']);
+      case 'unknown_device' || 'request_conflict':
+        throw const CardFailure(
+          'Contact the technical operator to recover this confirmation with the original device registration.',
+          retryable: true,
+        );
+    }
+    throw const CardFailure(
+      'Confirmation outcome is unavailable. Try again.',
+      retryable: true,
     );
   }
 }
@@ -245,7 +446,7 @@ class _Bartender extends StatefulWidget {
   State<_Bartender> createState() => _BartenderState();
 }
 
-class _BartenderState extends State<_Bartender> {
+class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   bool _scanning = false;
   bool _working = false;
   GuestCard? _card;
@@ -253,6 +454,128 @@ class _BartenderState extends State<_Bartender> {
   CardFailure? _refusal;
   Future<void> Function()? _retry;
   String? _qr;
+  bool _pendingConfirmation = false;
+  bool _recovering = false;
+
+  ScanQueue _queue = const ScanQueue();
+  final _queueResults = <QueuedScan, ({GuestCard? card, String? refusal})>{};
+  bool _showQueue = false;
+  bool _savedScan = false;
+  bool _offline = false;
+  bool _syncing = false;
+  String? _syncError;
+  bool _syncAgain = false;
+  int _foregroundSession = 0;
+  Timer? _syncTimer;
+
+  LiveBackend? get _live => switch (widget.backend) {
+    final LiveBackend live => live,
+    _ => null,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    if (_live case final live?) {
+      WidgetsBinding.instance.addObserver(this);
+      _run(() async {
+        await _refreshQueueAndConfirmation(live);
+        unawaited(_syncQueue());
+      });
+      _startSyncTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _syncTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startSyncTimer();
+      if (_syncing) {
+        _syncAgain = true;
+      } else {
+        _syncQueue();
+      }
+    } else {
+      _foregroundSession++;
+      _syncTimer?.cancel();
+    }
+  }
+
+  bool get _foreground {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return mounted && (state == null || state == AppLifecycleState.resumed);
+  }
+
+  void _startSyncTimer() {
+    _syncTimer?.cancel();
+    _syncTimer = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) => _syncQueue(),
+    );
+  }
+
+  Future<void> _syncQueue() async {
+    final live = _live;
+    if (live == null || !_foreground || _syncing || _queue.scans.isEmpty) {
+      return;
+    }
+    final session = _foregroundSession;
+    final scans = _queue.scans;
+    setState(() {
+      _syncing = true;
+      _syncError = null;
+    });
+    try {
+      for (final scan in scans) {
+        if (!_foreground || session != _foregroundSession) return;
+        if (!_queue.scans.contains(scan)) continue;
+        GuestCard? card;
+        String? refusal;
+        try {
+          card = await live.lookup(scan.qr);
+        } on CardFailure catch (failure) {
+          if (failure.retryable) {
+            if (mounted) setState(() => _offline = true);
+            rethrow;
+          }
+          refusal = failure.reason;
+        }
+        if (!mounted) return;
+        setState(() {
+          _offline = false;
+          if (_queue.scans.contains(scan)) {
+            _queueResults[scan] = (card: card, refusal: refusal);
+          }
+        });
+      }
+      if (!_foreground || session != _foregroundSession) return;
+      final updated = await live.finishSync(DateTime.now());
+      if (mounted) {
+        setState(
+          () => _queue = ScanQueue(
+            scans: _queue.scans,
+            lastSync: updated.lastSync,
+          ),
+        );
+      }
+    } on CardFailure catch (failure) {
+      if (mounted) setState(() => _syncError = failure.reason);
+    } finally {
+      if (mounted) {
+        setState(() => _syncing = false);
+        final retryOnResume = _syncAgain;
+        _syncAgain = false;
+        if (retryOnResume) unawaited(_syncQueue());
+      }
+    }
+  }
 
   Future<void> _run(Future<void> Function() action) async {
     if (_working) return;
@@ -275,19 +598,86 @@ class _BartenderState extends State<_Bartender> {
     }
   }
 
-  Future<void> _scan(String qr) => _run(() async {
-    final found = await widget.backend.lookup(qr);
-    if (!mounted) return;
-    setState(() {
-      _qr = qr;
-      _card = found;
+  Future<void> _scan(String qr) {
+    final time = DateTime.now();
+    return _run(() async {
+      final live = _live;
+      if (live != null &&
+          (_offline ||
+              _pendingConfirmation ||
+              _queue.scans.any((scan) => scan.qr == qr))) {
+        await _saveScan(live, qr, time);
+        return;
+      }
+      try {
+        final found = await widget.backend.lookup(qr);
+        if (mounted)
+          setState(() {
+            _qr = qr;
+            _card = found;
+          });
+      } on CardFailure catch (failure) {
+        if (!failure.retryable || live == null) rethrow;
+        if (mounted) setState(() => _offline = true);
+        await _saveScan(live, qr, time);
+      }
     });
-  });
+  }
+
+  Future<void> _saveScan(LiveBackend live, String qr, DateTime time) async {
+    final queue = await live.queueScan(qr, time);
+    if (mounted)
+      setState(() {
+        _queue = queue;
+        _savedScan = queue.scans.any((scan) => scan.qr == qr);
+        _showQueue = false;
+      });
+  }
 
   Future<void> _confirm() => _run(() async {
-    final result = await widget.backend.redeem(_qr!);
-    if (mounted) setState(() => _served = result);
+    final live = _live;
+    try {
+      final result = await widget.backend.redeem(_qr!);
+      if (mounted) setState(() => _served = result);
+    } finally {
+      if (live != null) await _refreshQueueAndConfirmation(live);
+    }
   });
+
+  Future<void> _refreshQueueAndConfirmation(LiveBackend live) async {
+    final session = await live.readSession();
+    if (mounted) {
+      setState(() {
+        _pendingConfirmation = session.hasPending;
+        _queue = session.queue;
+        _queueResults.removeWhere((scan, _) => !_queue.scans.contains(scan));
+      });
+    }
+  }
+
+  Future<void> _recover(LiveBackend backend) => _run(() async {
+    _recovering = true;
+    try {
+      final result = await backend.recoverConfirmation();
+      if (mounted) setState(() => _served = result);
+    } finally {
+      await _refreshQueueAndConfirmation(backend);
+    }
+  });
+
+  void _acknowledge() {
+    final backend = _live;
+    if (_served != null && backend != null) {
+      _run(() async {
+        await backend.acknowledgeConfirmation();
+        if (!mounted) return;
+        _pendingConfirmation = false;
+        _next();
+      });
+    } else {
+      _next();
+    }
+  }
 
   void _next() => setState(() {
     _qr = null;
@@ -296,6 +686,22 @@ class _BartenderState extends State<_Bartender> {
     _refusal = null;
     _retry = null;
     _scanning = false;
+    _savedScan = false;
+    _recovering = false;
+  });
+
+  void _showGuest(QueuedScan scan, GuestCard card) => setState(() {
+    _qr = scan.qr;
+    _card = card;
+  });
+
+  Future<void> _dismiss(LiveBackend live, QueuedScan scan) => _run(() async {
+    final queue = await live.dismissScan(scan);
+    if (mounted)
+      setState(() {
+        _queue = queue;
+        _queueResults.remove(scan);
+      });
   });
 
   @override
@@ -335,11 +741,26 @@ class _BartenderState extends State<_Bartender> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (_served != null || _refusal != null) return _result(context);
     if (_card case final card?) return _confirmScreen(card);
+    if (_showQueue) return _queueScreen(context, _live!);
 
     return _Page(
       heading: 'Scan a card',
       body: [
         const Text('Place the QR code inside the frame.'),
+        if (_savedScan)
+          Semantics(
+            liveRegion: true,
+            child: const Text(
+              'Saved for sync. Wait for confirmation before serving.',
+            ),
+          ),
+        if (_live case final live? when _pendingConfirmation)
+          _recoveryAction(live),
+        if (_live != null)
+          TextButton(
+            onPressed: () => setState(() => _showQueue = true),
+            child: Text('Scan queue (${_queue.scans.length})'),
+          ),
         if (widget.backend is DemoBackend)
           const Text('Demo mode. Drinks are simulated.'),
         const SizedBox(height: 32),
@@ -356,7 +777,10 @@ class _BartenderState extends State<_Bartender> {
       ],
       actions: [
         FilledButton(
-          onPressed: () => setState(() => _scanning = true),
+          onPressed: () => setState(() {
+            _savedScan = false;
+            _scanning = true;
+          }),
           child: const Text('Enable camera'),
         ),
         if (widget.backend is DemoBackend)
@@ -364,6 +788,87 @@ class _BartenderState extends State<_Bartender> {
             onPressed: () => _scan(DemoBackend.staffCard),
             child: const Text('Use sample card'),
           ),
+      ],
+    );
+  }
+
+  Widget _recoveryAction(LiveBackend live) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text(
+        'Resolve the previous confirmation before confirming another drink.',
+      ),
+      TextButton(
+        onPressed: () => _recover(live),
+        child: const Text('Recover confirmation'),
+      ),
+    ],
+  );
+
+  Widget _queueScreen(BuildContext context, LiveBackend live) {
+    final localization = MaterialLocalizations.of(context);
+    String formatTime(DateTime time) =>
+        '${localization.formatShortDate(time)} · '
+        '${localization.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
+    final lastSync = _queue.lastSync;
+    return _Page(
+      heading: 'Scan queue (${_queue.scans.length})',
+      body: [
+        Text(
+          lastSync == null
+              ? 'No successful sync yet'
+              : 'Last successful sync: ${formatTime(lastSync)}',
+        ),
+        if (_syncing) const LinearProgressIndicator(),
+        if (_syncError case final error?)
+          Semantics(liveRegion: true, child: Text(error)),
+        if (_pendingConfirmation) _recoveryAction(live),
+        for (final scan in _queue.scans)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Scanned ${formatTime(scan.time)}'),
+                  if (_queueResults[scan]?.card case final card?)
+                    Text(
+                      card.drinksLeft == 0
+                          ? '${card.name} · No drinks left'
+                          : '${card.name} · Ready to verify',
+                    )
+                  else
+                    Text(_queueResults[scan]?.refusal ?? 'Waiting for sync'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      if (_queueResults[scan]?.card case final card?)
+                        TextButton(
+                          onPressed: _pendingConfirmation
+                              ? null
+                              : () => _showGuest(scan, card),
+                          child: const Text('Verify guest'),
+                        ),
+                      TextButton(
+                        onPressed: () => _dismiss(live, scan),
+                        child: const Text('Dismiss'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+      actions: [
+        FilledButton(
+          onPressed: _syncing || _queue.scans.isEmpty ? null : _syncQueue,
+          child: const Text('Sync now'),
+        ),
+        TextButton(
+          onPressed: () => setState(() => _showQueue = false),
+          child: const Text('Back to scanner'),
+        ),
       ],
     );
   }
@@ -498,7 +1003,7 @@ class _BartenderState extends State<_Bartender> {
             alignment: Alignment.center,
             minimumSize: const Size.fromHeight(56),
           ),
-          onPressed: exhausted ? null : _confirm,
+          onPressed: exhausted || _pendingConfirmation ? null : _confirm,
           child: Text(
             'Confirm drink',
             style: TextStyle(
@@ -510,15 +1015,22 @@ class _BartenderState extends State<_Bartender> {
         TextButton(
           style: TextButton.styleFrom(minimumSize: const Size.fromHeight(48)),
           onPressed: _next,
-          child: const Text('Scan another card'),
+          child: Text(_showQueue ? 'Back to queue' : 'Scan another card'),
         ),
       ],
     );
   }
 
   Widget _result(BuildContext context) {
-    final served = _served;
+    final served = _refusal == null ? _served : null;
     final success = served != null;
+    final live = _live;
+    final recover =
+        _refusal != null &&
+        _served == null &&
+        _pendingConfirmation &&
+        live != null;
+    final localizations = MaterialLocalizations.of(context);
     final foreground = success
         ? const Color(0xff075637)
         : const Color(0xff8b1d24);
@@ -557,8 +1069,13 @@ class _BartenderState extends State<_Bartender> {
                   Text(served.guest),
                   if (served.staffId case final id?) Text('Staff ID $id'),
                   Text(
-                    'Scanned ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(served.time.toLocal()))}',
+                    'Scanned ${_recovering ? '${localizations.formatShortDate(served.time)} · ' : ''}'
+                    '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(served.time))}',
                   ),
+                  if (_recovering)
+                    const Text(
+                      'Check whether this drink was already handed over before serving.',
+                    ),
                 ] else if (_retry != null)
                   const Text(
                     'Check your connection and try again before serving.',
@@ -572,9 +1089,29 @@ class _BartenderState extends State<_Bartender> {
       ],
       actions: [
         FilledButton(
-          onPressed: _retry ?? _next,
-          child: Text(_retry == null ? 'Scan next' : 'Try again'),
+          onPressed: recover ? () => _recover(live) : _retry ?? _acknowledge,
+          child: Text(
+            recover
+                ? 'Recover confirmation'
+                : _retry != null
+                ? 'Try again'
+                : success && _recovering
+                ? (_showQueue
+                      ? 'Acknowledge and return to queue'
+                      : 'Acknowledge and scan next')
+                : _showQueue
+                ? 'Back to queue'
+                : 'Scan next',
+          ),
         ),
+        if (recover)
+          TextButton(
+            onPressed: () {
+              _showQueue = false;
+              _next();
+            },
+            child: const Text('Scan another card'),
+          ),
       ],
     );
   }

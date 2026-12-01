@@ -19,9 +19,9 @@ declare
   retained_invite uuid;
   registration jsonb := '{"fullName":"Unclaimed Guest","identifier":"UNCLAIMED","identifierType":"Staff ID","department":"Test","role":"staff"}';
   first_guest uuid;
-  card_id uuid := gen_random_uuid();
+  card_id uuid;
   device_hash text := repeat('e', 64);
-  manager_card uuid := gen_random_uuid();
+  manager_card uuid;
   rehearsal jsonb;
   state jsonb;
   profiles jsonb := '[
@@ -144,9 +144,11 @@ begin
   end if;
 
   first_guest := (state->'guests'->1->>'id')::uuid;
-  insert into drink_pass.cards (id, event_id, guest_id, card_type) values
-    (card_id, first_event, first_guest, 'blue'),
-    (manager_card, first_event, (state->'guests'->0->>'id')::uuid, 'gold');
+  select id into strict card_id from drink_pass.cards
+    where event_id = first_event and guest_id = first_guest and card_type = 'blue' and status = 'active';
+  select id into strict manager_card from drink_pass.cards
+    where event_id = first_event and guest_id = (state->'guests'->0->>'id')::uuid
+      and card_type = 'gold' and status = 'active';
   insert into drink_pass.devices (event_id, label, bartender_name, bar, key_hash)
     values (first_event, 'Phone A', 'Amina', 'Bar 1', device_hash);
   if public.drink_pass_card_redeem(device_hash, card_id, gen_random_uuid())->>'status' is distinct from 'accepted'

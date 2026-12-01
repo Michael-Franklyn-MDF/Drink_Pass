@@ -5,7 +5,7 @@ import { supabase } from "./supabaseClient.js";
 
 const params = new URLSearchParams(window.location.search);
 const role = getAppRole();
-export const backendMode = role !== "cards" && params.get("backend") === "1" && !isDemoMode();
+export const backendMode = role !== "cards" && !isDemoMode();
 const eventId = params.get("event");
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const empty = { guests: [], drinks: [], orders: [] };
@@ -17,7 +17,7 @@ async function rpc(operation, args) {
   if (!supabase) throw new Error("Supabase is missing its local configuration.");
   if (eventId !== null && !uuid.test(eventId)) throw new Error("This event link is invalid.");
   const scope = eventId && operation !== "create_event" ? { p_event: eventId } : {};
-  const { data, error } = await supabase.rpc(`drink_pass_${operation}`, { ...args, ...scope });
+  const { data, error } = await supabase.rpc(`drink_pass_${operation}`, { ...scope, ...args });
   if (error) throw new Error(error.message);
   return data;
 }
@@ -56,6 +56,12 @@ async function update(operation, args) {
 
 export function addGuests(profiles) {
   return update("approve", { p_profiles: profiles });
+}
+
+export function manageGuestCard(event, guest, action, expectedCard) {
+  return rpc("guest_card", {
+    p_event: event, p_guest: guest, p_action: action, p_expected_card: expectedCard,
+  });
 }
 
 export function createEvent(id, name, date, defaultVouchers) {

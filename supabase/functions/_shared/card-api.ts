@@ -1,6 +1,7 @@
 type Action = 'lookup' | 'redeem';
 type Invoke = (name: string, params: Record<string, string | null>) => Promise<{ status: string }>;
 type Verify = (signed: string, signature: Uint8Array<ArrayBuffer>) => Promise<boolean>;
+type Authenticate = (keyHash: string) => Promise<boolean>;
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const uuidPattern = new RegExp('^' + UUID + '$', 'i');
@@ -55,8 +56,13 @@ function hmacVerifier(signingSecret: string): Verify {
   return async (signed, signature) => crypto.subtle.verify('HMAC', await key, signature, text.encode(signed));
 }
 
-export function createCardHandler(action: Action, signing: string | Verify, invoke: Invoke) {
+export function createCardHandler(
+  action: Action, signing: string | Verify, authenticate: Authenticate, invoke: Invoke,
+  { checksPerSecond = 60, now = () => performance.now() } = {},
+) {
   const verify = typeof signing === 'string' ? hmacVerifier(signing) : signing;
+  let windowStart = now();
+  let checks = 0;
   return async function handle(request: Request): Promise<Response> {
     if (request.method !== 'POST') return json({ status: 'method_not_allowed' }, 405);
 
@@ -72,13 +78,24 @@ export function createCardHandler(action: Action, signing: string | Verify, invo
     }
 
     try {
-      const [card, hash] = await Promise.all([
-        verifiedCard(body.qr, verify),
-        crypto.subtle.digest('SHA-256', text.encode(deviceKey)),
-      ]);
+      const time = now();
+      if (time - windowStart >= 1000) {
+        windowStart = time;
+        checks = 0;
+      }
+      if (checks >= checksPerSecond) {
+        const response = json({ status: 'rate_limited' }, 429);
+        response.headers.set('Retry-After', '1');
+        return response;
+      }
+      checks += 1;
+      const hash = await crypto.subtle.digest('SHA-256', text.encode(deviceKey));
+      const keyHash = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      if (!await authenticate(keyHash)) return json({ status: 'unknown_device' }, 401);
+
       const params: Record<string, string | null> = {
-        p_card: card,
-        p_key_hash: Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+        p_card: await verifiedCard(body.qr, verify),
+        p_key_hash: keyHash,
       };
       if (action === 'redeem') {
         params.p_request = body.requestId;

@@ -25,6 +25,7 @@ export function serveCard(action: 'lookup' | 'redeem') {
     const hex = Array.from(signature, (byte) => byte.toString(16).padStart(2, '0')).join('');
     return await rpc('drink_pass_verify_qr', { p_signed: signed, p_signature: hex }) === true;
   });
-  const handler = createCardHandler(action, verifier, rpc);
+  const handler = createCardHandler(action, verifier, async (p_key_hash) =>
+    await rpc('drink_pass_card_device_is_active', { p_key_hash }) === true, rpc);
   Deno.serve(handler);
 }
