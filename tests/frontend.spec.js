@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { readSheet } from "read-excel-file/node";
 import writeWorkbook from "write-excel-file/node";
 import QRCode from "qrcode";
+import { readFile } from "node:fs/promises";
+import { strFromU8, unzipSync } from "fflate";
 
 async function seedRehearsalVoucher(page) {
   const guest = {
@@ -332,4 +334,67 @@ test("live Admin views, downloads and deliberately replaces a guest QR", async (
   ]);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(row.getByText("4 left")).toBeVisible();
+});
+
+test("live Admin downloads every guest QR as a ZIP for printing", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const event = {
+    id: "10000000-1000-4000-8000-000000000001",
+    name: "Staff Party 2026", date: "2026-12-12", usesCards: true, defaultVouchers: 5,
+  };
+  const guests = [
+    { id: "g1", fullName: "Alex Kamau", identifier: "STF-042", department: "Ops", role: "staff", remaining: 5 },
+    { id: "g2", fullName: "Sam Kato", identifier: "MGR-001", department: "Ops", role: "manager", remaining: null },
+    { id: "g3", fullName: "Old Guest", identifier: "STF-001", department: "Ops", role: "staff", remaining: 5 },
+  ];
+  const cards = [
+    { staffId: "MGR-001", fullName: "Sam Kato", department: "Ops", role: "manager", cardType: "gold", issued: false,
+      qr: "v1.10000000-1000-4000-8000-000000000012.signed-manager" },
+    { staffId: "STF-042", fullName: "Alex Kamau", department: "Ops", role: "staff", cardType: "blue", issued: true,
+      qr: "v1.10000000-1000-4000-8000-000000000011.signed-staff" },
+  ];
+  const skipped = [{ staffId: "STF-001", fullName: "Old Guest", reason: "QR has expired. Regenerate it in Manage QR." }];
+  const requests = [];
+  await page.addInitScript(() => {
+    localStorage.setItem("drink-pass-auth-admin", JSON.stringify({
+      access_token: "local-test-token", refresh_token: "local-test-refresh",
+      expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "test-admin" },
+    }));
+  });
+  await page.route("**/rest/v1/rpc/drink_pass_state", (route) => route.fulfill({
+    json: { event, events: [event], guests, drinks: [], orders: [] },
+  }));
+  await page.route("**/rest/v1/rpc/drink_pass_guest_cards_export", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { eventName: event.name, cards, skipped } });
+  });
+  await page.goto("/admin?event=" + event.id);
+
+  await page.getByRole("button", { name: "Download all QR codes" }).click();
+  const dialog = page.getByRole("dialog", { name: "Download all QR codes" });
+  await expect(dialog.getByText("Every QR code works as a drink pass.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(requests).toHaveLength(0);
+
+  await page.getByRole("button", { name: "Download all QR codes" }).click();
+  const pendingDownload = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Download ZIP" }).click();
+  const download = await pendingDownload;
+  expect(download.suggestedFilename()).toBe("drink-pass-qr-codes-staff-party-2026.zip");
+  expect(requests).toEqual([{ p_event: event.id }]);
+  await expect(dialog.getByText("Downloaded 2 QR codes. 1 new QR was issued for guests who had none.")).toBeVisible();
+  await expect(dialog.getByText(/Old Guest · STF-001 · QR has expired/)).toBeVisible();
+
+  const zip = unzipSync(await readFile(await download.path()));
+  expect(Object.keys(zip).sort()).toEqual([
+    "cards.csv", "qr-codes/MGR-001_Sam-Kato_gold.png", "qr-codes/STF-042_Alex-Kamau_blue.png", "skipped-guests.csv",
+  ]);
+  const csv = strFromU8(zip["cards.csv"]).replace(/^\uFEFF/, "").trim().split("\r\n");
+  expect(csv).toEqual([
+    "Staff ID,Full name,Department,Guest type,Card colour,QR image,QR text",
+    `MGR-001,Sam Kato,Ops,Manager,Gold,MGR-001_Sam-Kato_gold.png,${cards[0].qr}`,
+    `STF-042,Alex Kamau,Ops,Staff,Blue,STF-042_Alex-Kamau_blue.png,${cards[1].qr}`,
+  ]);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
 });

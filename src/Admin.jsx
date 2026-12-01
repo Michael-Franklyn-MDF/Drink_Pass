@@ -4,6 +4,7 @@ import {
 } from "./eventStore.js";
 import { EventDialog, EventPicker, formatEventDate } from "./AdminEventSetup.jsx";
 import { cardReport, cardReportSheets, COUNT_COLUMNS, DETAIL_COLUMNS } from "./cardReport.js";
+import BulkCardDialog from "./BulkCardDialog.jsx";
 import GuestCardDialog from "./GuestCardDialog.jsx";
 import { useSession } from "./session.js";
 import { Dialog, ScreenTitle, TextField } from "./ui.jsx";
@@ -308,6 +309,10 @@ export default function Admin() {
               <div className="admin-page-actions">
                 {active === "guests" && (
                   <>
+                    {canManageCards && (
+                      <button className="button button-secondary" disabled={!data.guests.length}
+                        onClick={() => setPanel({ type: "bulk-cards" })}>Download all QR codes</button>
+                    )}
                     <button className="button button-secondary" onClick={() => setPanel({ type: "import" })}>Import</button>
                     <button className="button button-primary" onClick={() => setPanel({ type: "add-guest" })}>Add guest</button>
                   </>
@@ -426,6 +431,9 @@ export default function Admin() {
       {panel?.type === "event" && <EventDialog close={() => setPanel(null)} />}
       {panel?.type === "guest-card" && canManageCards && (
         <GuestCardDialog event={data.event.id} guest={panel.guest} close={() => setPanel(null)} />
+      )}
+      {panel?.type === "bulk-cards" && canManageCards && (
+        <BulkCardDialog event={data.event} guestCount={data.guests.length} close={() => setPanel(null)} />
       )}
       {(panel?.type === "import" || panel?.type === "add-guest") && (
         <AdminDialog panel={panel} notify={setNotice} close={() => setPanel(null)}
