@@ -624,6 +624,20 @@ body:has(.dialog[open]) {
   margin-top: 8px;
 }
 
+.bulk-card-warning {
+  padding: 10px 12px;
+  border-left: 3px solid #b54708;
+  border-radius: 6px;
+  color: #7a2e0e;
+  background: #fffaeb;
+  font-size: 14px;
+}
+
+.bulk-card-dialog[open] { display: grid; gap: 12px; }
+.bulk-card-progress { display: grid; gap: 8px; }
+.bulk-card-progress progress { width: 100%; height: 8px; accent-color: var(--ink); }
+.bulk-card-skipped ul { margin-top: 6px; padding-left: 18px; list-style: disc; font-size: 14px; }
+
 .admin-template-links {
   display: flex;
   align-items: center;

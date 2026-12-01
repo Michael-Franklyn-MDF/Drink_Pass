@@ -64,6 +64,11 @@ export function manageGuestCard(event, guest, action, expectedCard) {
   });
 }
 
+// Every guest's signed QR for printing. Issues cards for guests who have none.
+export function exportGuestCards(event) {
+  return rpc("guest_cards_export", { p_event: event });
+}
+
 export function createEvent(id, name, date, defaultVouchers) {
   return rpc("create_event", {
     p_id: id, p_name: name, p_date: date, p_default_vouchers: defaultVouchers,
