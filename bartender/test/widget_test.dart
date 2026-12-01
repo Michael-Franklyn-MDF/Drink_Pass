@@ -51,7 +51,13 @@ void main() {
       expect(find.text('Alex Kamau'), findsOneWidget);
       expect(find.text('Staff ID STF-042 · 4 drinks left'), findsOneWidget);
       expect(find.text('Scan next'), findsNothing);
-      expect(haptics, ['HapticFeedbackType.heavyImpact']);
+      // Light tap for Use sample card, firmer for Confirm drink, then the
+      // strong success buzz.
+      expect(haptics, [
+        'HapticFeedbackType.lightImpact',
+        'HapticFeedbackType.mediumImpact',
+        'HapticFeedbackType.heavyImpact',
+      ]);
 
       await tester.pump(const Duration(seconds: 3));
       expect(find.text('Drink recorded'), findsOneWidget);
@@ -74,6 +80,22 @@ void main() {
   });
 
   testWidgets('a refused drink still uses the full screen', (tester) async {
+    final haptics = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          haptics.add(call.arguments as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
     await tester.pumpWidget(DrinkPassApp(backend: DemoBackend()));
     for (var i = 0; i < 2; i++) {
       await tester.tap(find.text('Use sample card'));
@@ -86,6 +108,14 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Do not serve a drink.'), findsOneWidget);
+    // Press taps, then two sharp buzzes for "do not serve".
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(haptics.skip(3), [
+      'HapticFeedbackType.lightImpact',
+      'HapticFeedbackType.mediumImpact',
+      'HapticFeedbackType.heavyImpact',
+      'HapticFeedbackType.heavyImpact',
+    ]);
     expect(find.text('Scan next'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
@@ -349,6 +379,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Scan a card'), findsOneWidget);
+      // Nothing is waiting yet, so the queue button stays hidden.
+      expect(find.textContaining('Scan queue'), findsNothing);
       await tester.tap(find.text('Read next card'));
       await tester.pumpAndSettle();
       expect(find.text('Scan queue (1)'), findsOneWidget);
