@@ -41,7 +41,7 @@ Decide these before building anything. Some change what gets imported or printed
 
 ## 2. Prepare the guest list
 
-1. In Admin, open **Guests → Import** and use **Download a template** (CSV or Excel).
+1. In Admin, open **Guests → Import** and use **Download a template**. Choose **Excel** if you can: it has a Guest type dropdown, fills in the allowance for you, and keeps leading zeros in Staff IDs. Its **How to fill** sheet repeats the rules below.
 2. Fill in one row per guest:
 
    | Column | What to enter |
@@ -49,13 +49,13 @@ Decide these before building anything. Some change what gets imported or printed
    | Full name | As it should appear to the bartender |
    | Staff ID | Must be **unique** within the event. Leading zeros are kept in CSV files. |
    | Department | Shown on the guest card |
-   | Guest type | `staff` or `manager` (blank means staff) |
-   | Drink allowance | Number of drinks for staff. Leave blank for the event default (5). Ignored for managers. |
+   | Guest type | Excel: pick **Staff** or **Manager** from the dropdown. CSV: type `staff` or `manager` (blank means staff). |
+   | Drink allowance | Excel fills this in: the event default (5) for Staff, **Uncapped** for Manager. Type a different number to change one staff guest. In CSV, leave it blank for the default. Managers are always uncapped. |
 
 3. Before importing:
    - [ ] No duplicate or blank Staff IDs.
    - [ ] Guest type is only `staff` or `manager`.
-   - [ ] If you edited in Excel, Staff IDs with leading zeros are stored as text (Excel strips leading zeros from numbers). Saving as CSV from the template avoids this.
+   - [ ] If you pasted Staff IDs into Excel from elsewhere, check that leading zeros survived. The template's Staff ID column is formatted as text, but pasting can override that.
 
 **Check:** the row count matches the number of invited guests.
 

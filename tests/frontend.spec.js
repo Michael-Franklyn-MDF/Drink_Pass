@@ -3,7 +3,7 @@ import { readSheet } from "read-excel-file/node";
 import writeWorkbook from "write-excel-file/node";
 import QRCode from "qrcode";
 import { readFile } from "node:fs/promises";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, unzipSync, zipSync } from "fflate";
 
 async function seedRehearsalVoucher(page) {
   const guest = {
@@ -181,6 +181,58 @@ test("Admin imports guest CSVs with text IDs and reports malformed files", async
   await expect(page.getByText("2 imported. 1 duplicates skipped.")).toBeVisible();
   await expect(page.getByRole("row", { name: /Taylor, "Tay" Demo.*0007.*0 left/ })).toBeVisible();
   await expect(page.getByRole("row", { name: /CSV Manager.*0008.*Uncapped/ })).toBeVisible();
+});
+
+test("the Excel guest template has a Guest type dropdown and a self-filling allowance", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/admin?demo=1");
+  await page.getByRole("button", { name: "Import" }).click();
+  const panel = page.getByRole("dialog", { name: "Import guests" });
+  const download = page.waitForEvent("download");
+  await panel.getByRole("button", { name: "Download Excel template" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("drink-pass-guest-template.xlsx");
+  const archive = unzipSync(new Uint8Array(await readFile(await file.path())));
+  const sheet = strFromU8(archive["xl/worksheets/sheet1.xml"]);
+  expect(sheet).toContain('<dataValidation type="list"');
+  expect(sheet).toContain('sqref="D2:D1001"><formula1>"Staff,Manager"</formula1>');
+  expect(sheet).toContain('<c r="E2"><f>IF(D2="","",IF(D2="Manager","Uncapped",5))</f></c>');
+  expect(sheet).toContain('state="frozen"');
+  expect(await readSheet(await readFile(await file.path()), 1)).toEqual(expect.arrayContaining([
+    ["Full name", "Staff ID", "Department", "Guest type", "Drink allowance"],
+  ]));
+
+  // Fill it as Excel saves it: typed values plus each formula's calculated result.
+  const typed = (ref, text) => `<c r="${ref}" t="inlineStr"><is><t>${text}</t></is></c>`;
+  const guests = [["Ann Template", "007", "Operations", "Staff", "5"],
+    ["Bo Template", "M-01", "Management", "Manager", "Uncapped"],
+    ["Cy Template", "010", "Bar", "Staff", null]];
+  let filled = sheet;
+  guests.forEach(([name, id, department, type, allowance], index) => {
+    const row = index + 2;
+    const formula = `<f>IF(D${row}="","",IF(D${row}="Manager","Uncapped",5))</f>`;
+    const result = allowance === null ? `<c r="E${row}"><v>3</v></c>`
+      : allowance === "5" ? `<c r="E${row}">${formula}<v>5</v></c>`
+        : `<c r="E${row}" t="str">${formula}<v>${allowance}</v></c>`;
+    filled = filled.replace(new RegExp(`<row r="${row}"[^>]*>.*?</row>`), `<row r="${row}">` +
+      typed(`A${row}`, name) + typed(`B${row}`, id) + typed(`C${row}`, department) + typed(`D${row}`, type) +
+      result + "</row>");
+  });
+  // Unused rows keep an empty calculated result.
+  filled = filled.replace(/<c r="(E\d+)"><f>([^<]*)<\/f><\/c>/g, '<c r="$1" t="str"><f>$2</f><v></v></c>');
+  archive["xl/worksheets/sheet1.xml"] = new TextEncoder().encode(filled);
+
+  await panel.getByLabel("Guest list file").setInputFiles({
+    name: "filled-template.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from(zipSync(archive)),
+  });
+  await panel.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByText("3 imported. 0 duplicates skipped.")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search guests" }).fill("template");
+  await expect(page.getByRole("row", { name: /Ann Template.*007.*5 left/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Bo Template.*M-01.*Uncapped/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Cy Template.*010.*3 left/ })).toBeVisible();
 });
 
 test("the rehearsal bartender can still manage the rehearsal drink list", async ({ page: bar }) => {

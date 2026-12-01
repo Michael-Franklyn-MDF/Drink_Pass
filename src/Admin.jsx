@@ -126,6 +126,15 @@ async function downloadWorkbook(data, name) {
   await writeWorkbook(data).toFile(name);
 }
 
+// Excel template with a Guest type dropdown and a self-filling Drink allowance.
+async function downloadGuestTemplate(columns, defaultVouchers) {
+  const [{ default: writeWorkbook }, { guestTemplateSheets, dataValidationFeature }] = await Promise.all([
+    import("write-excel-file/browser"), import("./guestTemplate.js"),
+  ]);
+  await writeWorkbook(guestTemplateSheets(columns, defaultVouchers), { features: [dataValidationFeature] })
+    .toFile("drink-pass-guest-template.xlsx");
+}
+
 function AdminDialog({ panel, close, notify, defaultVouchers, cardEvent }) {
   const isImport = panel.type === "import";
   const title = isImport ? "Import guests" : "Add guest";
@@ -181,7 +190,7 @@ function AdminDialog({ panel, close, notify, defaultVouchers, cardEvent }) {
               </a>
               <button type="button" className="button button-secondary button-small" aria-label="Download Excel template" onClick={async () => {
                 try {
-                  await downloadWorkbook([templateColumns], "drink-pass-guest-template.xlsx");
+                  await downloadGuestTemplate(templateColumns, defaultVouchers);
                 } catch {
                   setError("Couldn’t download the Excel template.");
                 }
