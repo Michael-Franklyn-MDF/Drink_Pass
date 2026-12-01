@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:drink_pass_bartender/confirmation_store.dart';
+import 'package:drink_pass_bartender/analytics.dart';
 import 'package:drink_pass_bartender/main.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -402,6 +403,94 @@ void main() {
       expect(find.text('Scan a card'), findsOneWidget);
     },
   );
+
+  testWidgets('a scan and confirmation send events without guest data', (
+    tester,
+  ) async {
+    final analytics = _RecordingAnalytics();
+    await tester.pumpWidget(
+      DrinkPassApp(backend: DemoBackend(), analytics: analytics),
+    );
+    await tester.tap(find.text('Use sample card'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+    await tester.pumpAndSettle();
+    // A second drink straight away is refused by the cooldown.
+    await tester.tap(find.text('Use sample card'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+    await tester.pumpAndSettle();
+
+    expect(analytics.names, [
+      'card_checked',
+      'drink_confirmed',
+      'card_checked',
+      'drink_confirm_failed',
+    ]);
+    final checked = analytics.events.first.properties;
+    expect(checked['result'], 'ok');
+    expect(checked['guest_type'], 'staff');
+    expect(checked['drinks_left'], 5);
+    expect(checked['duration_ms'], isA<int>());
+    final confirmed = analytics.events[1].properties;
+    expect(confirmed['verify_ms'], isA<int>());
+    expect(confirmed['from_queue'], false);
+    expect(
+      analytics.events.last.properties['reason'],
+      'Please wait five minutes between drinks',
+    );
+    // Nothing that identifies a guest or their card.
+    final sent = analytics.events.expand((e) => e.properties.values).join(' ');
+    for (final private in ['Alex Kamau', 'STF-042', DemoBackend.staffCard]) {
+      expect(sent, isNot(contains(private)));
+    }
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('offline scans and syncs are tracked', (tester) async {
+    final analytics = _RecordingAnalytics();
+    final backend = _QueueBackend(_MemoryStore(null));
+    var nextQr = 'first';
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: backend,
+        analytics: analytics,
+        scannerBuilder: (_, scanned) => TextButton(
+          onPressed: () => scanned(nextQr),
+          child: const Text('Read card'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Read card'));
+    await tester.pumpAndSettle();
+    nextQr = 'second';
+    await tester.tap(find.text('Read card'));
+    await tester.pumpAndSettle();
+
+    expect(analytics.names, [
+      'card_checked',
+      'scan_saved_for_sync',
+      'scan_saved_for_sync',
+    ]);
+    expect(analytics.events[0].properties['result'], 'offline');
+    expect(analytics.events[1].properties, {
+      'reason': 'offline',
+      'queue_size': 1,
+    });
+    expect(analytics.events[2].properties['queue_size'], 2);
+
+    backend.online = true;
+    await tester.tap(find.textContaining('Offline'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sync now'));
+    await tester.pumpAndSettle();
+    final synced = analytics.events.last;
+    expect(synced.name, 'queue_synced');
+    expect(synced.properties['result'], 'ok');
+    expect(synced.properties['scans'], 2);
+  });
 }
 
 class _QueueBackend extends LiveBackend {
@@ -482,4 +571,13 @@ class _MemoryStore extends ConfirmationStore {
     state = updated;
     return result;
   }
+}
+
+class _RecordingAnalytics implements Analytics {
+  final events = <({String name, Map<String, Object> properties})>[];
+  List<String> get names => [for (final e in events) e.name];
+
+  @override
+  void track(String event, [Map<String, Object> properties = const {}]) =>
+      events.add((name: event, properties: properties));
 }
