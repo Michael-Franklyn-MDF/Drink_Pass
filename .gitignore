@@ -9,3 +9,6 @@ dist
 
 # Supabase CLI local state
 supabase/.temp/
+
+# Local handoff notes (environment details, not for the repo)
+HANDOFF.md
