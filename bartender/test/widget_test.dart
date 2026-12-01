@@ -132,6 +132,11 @@ void main() {
 
     expect(find.text('No connection'), findsOneWidget);
     expect(find.text('Drink recorded'), findsNothing);
+    expect(find.text('Do not serve a drink.'), findsNothing);
+    expect(
+      find.text('Check your connection and try again before serving.'),
+      findsOneWidget,
+    );
 
     backend.online = true;
     await tester.tap(find.text('Try again'));
@@ -156,6 +161,7 @@ void main() {
 
     expect(find.text('Gold · Manager'), findsOneWidget);
     expect(find.textContaining('drinks left'), findsNothing);
+    expect(find.text('No drink limit'), findsOneWidget);
   });
 
   testWidgets('an invalid card produces a refusal with no serve action', (

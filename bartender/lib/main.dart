@@ -11,6 +11,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'confirmation_store.dart';
 import 'launch_gate.dart';
 import 'launch_palette.dart';
+import 'theme.dart';
 
 export 'confirmation_store.dart' show ServedDrink;
 
@@ -50,6 +51,8 @@ class GuestCard {
   final String department;
   final String type;
   final int? drinksLeft;
+
+  bool get isManager => type.startsWith('Gold');
 }
 
 class CardFailure implements Exception {
@@ -455,6 +458,7 @@ class _Bartender extends StatefulWidget {
 
 class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   bool _working = false;
+  String _workingLabel = '';
   String? _lastScanned;
   GuestCard? _card;
   ServedDrink? _served;
@@ -590,10 +594,14 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    String label = 'Please wait…',
+  }) async {
     if (_working) return;
     setState(() {
       _working = true;
+      _workingLabel = label;
       _refusal = null;
       _retry = null;
     });
@@ -603,7 +611,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _refusal = failure;
-        _retry = failure.retryable ? () => _run(action) : null;
+        _retry = failure.retryable ? () => _run(action, label: label) : null;
       });
     } finally {
       if (mounted) setState(() => _working = false);
@@ -634,7 +642,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         if (mounted) setState(() => _offline = true);
         await _saveScan(live, qr, time);
       }
-    });
+    }, label: 'Checking card…');
   }
 
   Future<void> _saveScan(LiveBackend live, String qr, DateTime time) async {
@@ -655,7 +663,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     } finally {
       if (live != null) await _refreshQueueAndConfirmation(live);
     }
-  });
+  }, label: 'Recording drink…');
 
   Future<void> _refreshQueueAndConfirmation(LiveBackend live) async {
     final session = await live.readSession();
@@ -676,7 +684,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     } finally {
       await _refreshQueueAndConfirmation(backend);
     }
-  });
+  }, label: 'Checking saved confirmation…');
 
   void _acknowledge() {
     final backend = _live;
@@ -718,8 +726,23 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_working)
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_working) {
+      return Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 16,
+            children: [
+              const CircularProgressIndicator(color: Palette.ink),
+              Text(
+                _workingLabel,
+                style: const TextStyle(fontSize: 17, color: Palette.muted),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (_served != null || _refusal != null) return _result(context);
     if (_card case final card?) return _confirmScreen(card);
     if (_showQueue) return _queueScreen(context, _live!);
@@ -819,19 +842,16 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     final waiting = _queue.scans.length;
     final ({String label, Color dot}) status;
     if (live == null) {
-      status = (
-        label: 'Demo · drinks are simulated',
-        dot: const Color(0xff8e8e93),
-      );
+      status = (label: 'Demo · drinks are simulated', dot: Palette.subtle);
     } else {
       final suffix = waiting == 0 ? '' : ' · $waiting waiting';
       status = _syncing
-          ? (label: 'Syncing…$suffix', dot: const Color(0xff007aff))
+          ? (label: 'Syncing…$suffix', dot: Palette.syncing)
           : _offline || live.reachable.value == false
-          ? (label: 'Offline$suffix', dot: const Color(0xffff9500))
+          ? (label: 'Offline$suffix', dot: Palette.offline)
           : live.reachable.value == true
-          ? (label: 'Online$suffix', dot: const Color(0xff34c759))
-          : (label: 'Ready$suffix', dot: const Color(0xff8e8e93));
+          ? (label: 'Online$suffix', dot: Palette.online)
+          : (label: 'Ready$suffix', dot: Palette.subtle);
     }
     return _StatusStrip(
       label: status.label,
@@ -960,6 +980,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   Widget _confirmScreen(GuestCard card) {
     final drinksLeft = card.drinksLeft;
     final exhausted = drinksLeft == 0;
+    final accent = card.isManager ? Palette.manager : Palette.staff;
+    final accentBg = card.isManager ? Palette.managerBg : Palette.staffBg;
+    final accentInk = card.isManager ? Palette.managerInk : Palette.staffInk;
 
     return _Page(
       status: _statusStrip(),
@@ -967,87 +990,104 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       body: [
         const Text(
           'Check these details before serving.',
-          style: TextStyle(fontSize: 16, color: Color(0xff555860)),
+          style: TextStyle(fontSize: 16, color: Palette.muted),
         ),
         const SizedBox(height: 20),
-        Container(
-          padding: const EdgeInsets.all(18),
+        DecoratedBox(
           decoration: BoxDecoration(
-            color: const Color(0xfff4f5f7),
-            border: Border.all(color: const Color(0xffe2e4e9)),
-            borderRadius: BorderRadius.circular(18),
+            color: Palette.surface,
+            border: Border.all(color: Palette.border),
+            borderRadius: BorderRadius.circular(20),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: Border.all(color: const Color(0xffdfe2e7)),
-                  borderRadius: BorderRadius.circular(30),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(19),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // The band matches the colour of the printed card.
+                ColoredBox(color: accent, child: const SizedBox(height: 10)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: accentBg,
+                          borderRadius: BorderRadius.circular(30),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 8,
+                            children: [
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: accent,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const SizedBox.square(dimension: 10),
+                              ),
+                              Text(
+                                card.type,
+                                style: TextStyle(
+                                  color: accentInk,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        card.name,
+                        style: const TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w700,
+                          height: 1.15,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 28,
+                        runSpacing: 12,
+                        children: [
+                          if (card.staffId case final id?)
+                            _GuestDetail(label: 'Staff ID', value: id),
+                          _GuestDetail(
+                            label: 'Department',
+                            value: card.department,
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  child: Text(
-                    card.type,
-                    style: const TextStyle(
-                      color: Color(0xff343942),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
                 ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                card.name,
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w700,
-                  height: 1.15,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 28,
-                runSpacing: 12,
-                children: [
-                  if (card.staffId case final id?)
-                    _GuestDetail(label: 'Staff ID', value: id),
-                  _GuestDetail(label: 'Department', value: card.department),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-        if (drinksLeft != null) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: exhausted
-                  ? const Color(0xfffdebed)
-                  : const Color(0xffeaf2ff),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(
-              switch (drinksLeft) {
-                0 => 'No drinks left',
-                1 => '1 drink left',
-                _ => '$drinksLeft drinks left',
-              },
-              style: TextStyle(
-                color: exhausted
-                    ? const Color(0xff8b1d24)
-                    : const Color(0xff173d72),
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
+        const SizedBox(height: 12),
+        _Banner(
+          icon: drinksLeft == null
+              ? Icons.all_inclusive
+              : exhausted
+              ? Icons.block
+              : Icons.local_bar,
+          text: switch (drinksLeft) {
+            null => 'No drink limit',
+            0 => 'No drinks left',
+            1 => '1 drink left',
+            _ => '$drinksLeft drinks left',
+          },
+          foreground: exhausted ? Palette.danger : accentInk,
+          background: exhausted ? Palette.dangerBg : accentBg,
+        ),
       ],
       actions: [
         FilledButton(
@@ -1082,66 +1122,99 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         _served == null &&
         _pendingConfirmation &&
         live != null;
+    final retry = !success && _retry != null;
     final localizations = MaterialLocalizations.of(context);
-    final foreground = success
-        ? const Color(0xff075637)
-        : const Color(0xff8b1d24);
+    // Green: serve. Amber: unknown, try again. Red: do not serve.
+    final (foreground, background, icon) = success
+        ? (Palette.success, Palette.successBg, Icons.check)
+        : retry
+        ? (Palette.warning, Palette.warningBg, Icons.wifi_off)
+        : (Palette.danger, Palette.dangerBg, Icons.close);
     return _Page(
       status: _statusStrip(),
-      heading: 'Scan result',
       body: [
         Semantics(
           liveRegion: true,
           child: Container(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(22, 26, 22, 26),
             decoration: BoxDecoration(
-              color: success
-                  ? const Color(0xffddf4e7)
-                  : const Color(0xffffe6e7),
-              borderRadius: BorderRadius.circular(18),
+              color: background,
+              borderRadius: BorderRadius.circular(22),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  success ? Icons.check : Icons.close,
-                  color: foreground,
-                  size: 32,
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  success ? 'Drink recorded' : _refusal!.reason,
-                  style: TextStyle(
-                    color: foreground,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 27,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (served != null) ...[
-                  Text(served.guest),
-                  if (served.staffId case final id?) Text('Staff ID $id'),
-                  Text(
-                    'Scanned ${_recovering ? '${localizations.formatShortDate(served.time)} · ' : ''}'
-                    '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(served.time))}',
-                  ),
-                  if (_recovering)
-                    const Text(
-                      'Check whether this drink was already handed over before serving.',
+            child: DefaultTextStyle.merge(
+              style: const TextStyle(fontSize: 17, height: 1.35),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: foreground,
+                      shape: BoxShape.circle,
                     ),
-                ] else if (_retry != null)
-                  const Text(
-                    'Check your connection and try again before serving.',
-                  )
-                else
-                  const Text('Do not serve a drink.'),
-              ],
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Icon(icon, color: Colors.white, size: 36),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    success ? 'Drink recorded' : _refusal!.reason,
+                    style: TextStyle(
+                      color: foreground,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 30,
+                      height: 1.15,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  if (served != null) ...[
+                    Text(
+                      served.guest,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (served.staffId case final id?) Text('Staff ID $id'),
+                    Text(
+                      'Scanned ${_recovering ? '${localizations.formatShortDate(served.time)} · ' : ''}'
+                      '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(served.time))}',
+                      style: const TextStyle(color: Palette.muted),
+                    ),
+                    if (_recovering) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Check whether this drink was already handed over before serving.',
+                        style: TextStyle(
+                          color: foreground,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ] else if (retry)
+                    const Text(
+                      'Check your connection and try again before serving.',
+                    )
+                  else
+                    Text(
+                      'Do not serve a drink.',
+                      style: TextStyle(
+                        color: foreground,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
       ],
       actions: [
         FilledButton(
+          style: FilledButton.styleFrom(
+            alignment: Alignment.center,
+            minimumSize: const Size.fromHeight(56),
+          ),
           onPressed: recover ? () => _recover(live) : _retry ?? _acknowledge,
           child: Text(
             recover
@@ -1170,6 +1243,45 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   }
 }
 
+class _Banner extends StatelessWidget {
+  const _Banner({
+    required this.icon,
+    required this.text,
+    required this.foreground,
+    required this.background,
+  });
+
+  final IconData icon;
+  final String text;
+  final Color foreground;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Row(
+      spacing: 10,
+      children: [
+        Icon(icon, color: foreground, size: 22),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              color: foreground,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class _GuestDetail extends StatelessWidget {
   const _GuestDetail({required this.label, required this.value});
 
@@ -1181,10 +1293,7 @@ class _GuestDetail extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        label,
-        style: const TextStyle(color: Color(0xff555860), fontSize: 13),
-      ),
+      Text(label, style: const TextStyle(color: Palette.muted, fontSize: 13)),
       const SizedBox(height: 3),
       Text(
         value,
@@ -1197,12 +1306,12 @@ class _GuestDetail extends StatelessWidget {
 class _Page extends StatelessWidget {
   const _Page({
     required this.status,
-    required this.heading,
+    this.heading,
     required this.body,
     required this.actions,
   });
   final Widget status;
-  final String heading;
+  final String? heading;
   final List<Widget> body;
   final List<Widget> actions;
 
@@ -1221,14 +1330,16 @@ class _Page extends StatelessWidget {
             Expanded(
               child: ListView(
                 children: [
-                  Text(
-                    heading,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 34,
+                  if (heading case final heading?) ...[
+                    Text(
+                      heading,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 34,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
+                    const SizedBox(height: 12),
+                  ],
                   ...body,
                 ],
               ),
@@ -1342,7 +1453,7 @@ class _StatusStrip extends StatelessWidget {
                 ),
               ),
               if (onTap != null)
-                const Icon(Icons.chevron_right, color: Color(0xff8e8e93)),
+                const Icon(Icons.chevron_right, color: Palette.subtle),
             ],
           ),
         ),
