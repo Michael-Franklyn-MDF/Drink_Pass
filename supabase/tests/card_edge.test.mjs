@@ -11,6 +11,7 @@ const otherCard = '11111111-1111-4111-8111-111111111112';
 const requestId = '33333333-3333-4333-8333-333333333333';
 const signature = createHmac('sha256', Buffer.from(signingKey, 'hex')).update('v1.' + card).digest('base64url');
 const payload = 'v1.' + card + '.' + signature;
+const activeDevice = async (hash) => hash === keyHash;
 
 function request(body, key = deviceKey) {
   return new Request('https://example.invalid/functions/v1/lookup', {
@@ -21,7 +22,7 @@ function request(body, key = deviceKey) {
 }
 
 test('lookup verifies the signed card ID and calls only the read-only RPC', async () => {
-  const handler = createCardHandler('lookup', signingKey, async (name, params) => {
+  const handler = createCardHandler('lookup', signingKey, activeDevice, async (name, params) => {
     assert.equal(name, 'drink_pass_card_lookup');
     assert.deepEqual(params, { p_card: card, p_key_hash: keyHash });
     return { status: 'eligible', name: 'Test Guest' };
@@ -38,7 +39,7 @@ test('tampered, wrongly signed and unsupported QR codes never reach the RPC as v
     'v1.' + card + '.' + Buffer.alloc(32).toString('base64url'),
     payload.replace('v1.', 'v2.'),
   ];
-  const handler = createCardHandler('redeem', signingKey, async (name, params) => {
+  const handler = createCardHandler('redeem', signingKey, activeDevice, async (name, params) => {
     assert.equal(name, 'drink_pass_card_redeem');
     assert.deepEqual(params, { p_card: null, p_key_hash: keyHash, p_request: requestId });
     return { status: 'invalid_signature' };
@@ -51,7 +52,7 @@ test('tampered, wrongly signed and unsupported QR codes never reach the RPC as v
 });
 
 test('redeem forwards a stable request ID and returns the database outcome', async () => {
-  const handler = createCardHandler('redeem', signingKey, async (name, params) => {
+  const handler = createCardHandler('redeem', signingKey, activeDevice, async (name, params) => {
     assert.equal(name, 'drink_pass_card_redeem');
     assert.deepEqual(params, { p_card: card, p_key_hash: keyHash, p_request: requestId });
     return { status: 'already_redeemed' };
@@ -63,7 +64,7 @@ test('redeem forwards a stable request ID and returns the database outcome', asy
 
 test('malformed requests never call the database and infrastructure failures are retryable', async () => {
   let calls = 0;
-  const handler = createCardHandler('redeem', signingKey, async () => {
+  const handler = createCardHandler('redeem', signingKey, activeDevice, async () => {
     calls += 1;
     throw new Error('backend unavailable');
   });
@@ -74,4 +75,23 @@ test('malformed requests never call the database and infrastructure failures are
   const unavailable = await handler(request({ qr: payload, requestId }));
   assert.equal(unavailable.status, 503);
   assert.deepEqual(await unavailable.json(), { status: 'service_unavailable' });
+});
+
+test('unknown devices never reach signature verification or the ledger and checks are rate limited', async () => {
+  let clock = 0;
+  let checks = 0;
+  const handler = createCardHandler('redeem', async () => assert.fail('unexpected verification'), async () => {
+    checks += 1;
+    return false;
+  }, async () => assert.fail('unexpected redemption'), { checksPerSecond: 1, now: () => clock });
+
+  const first = await handler(request({ qr: payload, requestId }));
+  assert.equal(first.status, 401);
+  const limited = await handler(request({ qr: payload, requestId }));
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('Retry-After'), '1');
+  assert.equal(checks, 1);
+  clock += 1000;
+  assert.equal((await handler(request({ qr: payload, requestId }))).status, 401);
+  assert.equal(checks, 2);
 });
