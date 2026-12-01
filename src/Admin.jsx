@@ -4,6 +4,7 @@ import {
 } from "./eventStore.js";
 import { EventDialog, EventPicker } from "./AdminEventSetup.jsx";
 import { cardReport, cardReportSheets, COUNT_COLUMNS, DETAIL_COLUMNS } from "./cardReport.js";
+import GuestCardDialog from "./GuestCardDialog.jsx";
 import StockDialog from "./StockDialog.jsx";
 import { Dialog, ScreenTitle, TextField } from "./ui.jsx";
 
@@ -39,9 +40,32 @@ function guestProfile(values, defaultVouchers, cardEvent) {
   return { fullName, identifier, department, role, identifierType, remaining };
 }
 
+async function readGuestRows(file) {
+  if (/\.csv$/i.test(file.name)) {
+    try {
+      const { parse } = await import("csv-parse/browser/esm/sync");
+      return parse(await file.text(), { bom: true, relax_column_count_less: true });
+    } catch (issue) {
+      if (Number.isInteger(issue.lines)) {
+        throw new Error(`Check the CSV format near line ${issue.lines}.`);
+      }
+      throw new Error("Couldn’t read this CSV file.");
+    }
+  }
+  if (!/\.xlsx$/i.test(file.name)) {
+    throw new Error("Choose a CSV (.csv) or Excel (.xlsx) file.");
+  }
+  try {
+    const { readSheet } = await import("read-excel-file/browser");
+    return await readSheet(file, 1);
+  } catch {
+    throw new Error("Couldn’t read this Excel workbook.");
+  }
+}
+
 async function readGuests(file, defaultVouchers, cardEvent) {
-  const { readSheet } = await import("read-excel-file/browser");
-  const rows = await readSheet(file, 1);
+  const rows = await readGuestRows(file);
+  if (!rows.length) throw new Error("The file contains no guests.");
   const [headings, ...body] = rows;
   const columns = headings?.map((value) => String(value ?? "").trim().toLowerCase()) ?? [];
   if (!columns.includes("full name") || !columns.includes("department") ||
@@ -50,7 +74,7 @@ async function readGuests(file, defaultVouchers, cardEvent) {
   }
   const profiles = [];
   for (const [index, row] of body.entries()) {
-    if (row.every((value) => value == null || value === "")) continue;
+    if (row.every((value) => String(value ?? "").trim() === "")) continue;
     const values = Object.fromEntries(IMPORT_COLUMNS.map((key) => {
       const heading = key.toLowerCase();
       const column = columns.includes(heading) ? heading : LEGACY_COLUMNS[heading];
@@ -61,7 +85,7 @@ async function readGuests(file, defaultVouchers, cardEvent) {
     if (!profile) throw new Error(`Check guest details on row ${index + 2}.`);
     profiles.push(profile);
   }
-  if (!profiles.length) throw new Error("The spreadsheet contains no guests.");
+  if (!profiles.length) throw new Error("The file contains no guests.");
   return profiles;
 }
 
@@ -73,6 +97,10 @@ async function downloadWorkbook(data, name) {
 function AdminDialog({ panel, close, notify, defaultVouchers, cardEvent }) {
   const isImport = panel.type === "import";
   const title = isImport ? "Import guests" : "Add guest";
+  const templateColumns = cardEvent
+    ? IMPORT_COLUMNS.filter((column) => column !== "Identifier type")
+      .map((column) => column === "Identifier" ? "Staff ID" : column)
+    : IMPORT_COLUMNS;
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [guestType, setGuestType] = useState("staff");
@@ -85,21 +113,15 @@ function AdminDialog({ panel, close, notify, defaultVouchers, cardEvent }) {
 
     try {
       if (isImport) {
-        let profiles;
-        try {
-          profiles = await readGuests(values.workbook, defaultVouchers, cardEvent);
-        } catch (issue) {
-          const message = issue.message;
-          throw new Error(/^(Include|Check guest details|The spreadsheet)/.test(message)
-            ? message : "Couldn’t read this file. Choose an Excel (.xlsx) workbook.");
-        }
+        const profiles = await readGuests(values.guestFile, defaultVouchers, cardEvent);
         const added = await addGuests(profiles);
-        notify(`${added} imported. ${profiles.length - added} duplicates skipped.`);
+        const issued = backendMode && cardEvent && added > 0 ? " QR codes generated." : "";
+        notify(`${added} imported. ${profiles.length - added} duplicates skipped.${issued}`);
       } else {
         const profile = guestProfile(values, defaultVouchers, cardEvent);
         if (!profile) throw new Error("Complete the guest details.");
         if (!await addGuests([profile])) throw new Error("A guest with this identifier already exists.");
-        notify("Guest added.");
+        notify(backendMode && cardEvent ? "Guest added and QR code generated." : "Guest added.");
       }
       close();
     } catch (issue) {
@@ -116,20 +138,22 @@ function AdminDialog({ panel, close, notify, defaultVouchers, cardEvent }) {
       <form className="admin-form" onSubmit={submit}>
         {isImport ? (
           <>
-            <p className="screen-description">Upload an Excel workbook using the guest template. Existing guests are skipped.</p>
-            <TextField label="Excel workbook" name="workbook" type="file"
-              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
-            <button type="button" className="text-link" onClick={async () => {
-              try {
-                const columns = cardEvent
-                  ? IMPORT_COLUMNS.filter((column) => column !== "Identifier type")
-                    .map((column) => column === "Identifier" ? "Staff ID" : column)
-                  : IMPORT_COLUMNS;
-                await downloadWorkbook([columns], "drink-pass-guest-template.xlsx");
-              } catch {
-                setError("Couldn’t download the template.");
-              }
-            }}>Download guest template</button>
+            <p className="screen-description">Upload a CSV or Excel file using a guest template. Existing guests are skipped.</p>
+            <TextField label="Guest list file" name="guestFile" type="file"
+              accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+            <div className="admin-form-actions">
+              <a className="text-link" download="drink-pass-guest-template.csv"
+                href={`data:text/csv;charset=utf-8,${encodeURIComponent(templateColumns.join(",") + "\r\n")}`}>
+                Download CSV template
+              </a>
+              <button type="button" className="text-link" onClick={async () => {
+                try {
+                  await downloadWorkbook([templateColumns], "drink-pass-guest-template.xlsx");
+                } catch {
+                  setError("Couldn’t download the Excel template.");
+                }
+              }}>Download Excel template</button>
+            </div>
           </>
         ) : (
           <>
@@ -160,6 +184,7 @@ function AdminDialog({ panel, close, notify, defaultVouchers, cardEvent }) {
 export default function Admin() {
   const data = useEvent();
   const cardEvent = !backendMode || data.event?.usesCards === true;
+  const canManageCards = backendMode && data.event?.usesCards === true;
   const [active, setActive] = useState("guests");
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState(null);
@@ -188,7 +213,7 @@ export default function Admin() {
     try {
       const eventId = data.event ? `-${data.event.id.slice(0, 8)}` : "";
       await downloadWorkbook(report ? cardReportSheets(report) : [ORDER_COLUMNS, ...orderRows],
-        `drink-pass-served-drinks${eventId}.xlsx`);
+        `${backendMode ? "" : "demo-"}drink-pass-served-drinks${eventId}.xlsx`);
     } catch {
       setError("Couldn’t export the spreadsheet. Try again.");
     }
@@ -210,7 +235,9 @@ export default function Admin() {
           </nav>
         </aside>
         <div className="admin-workspace">
-          <header className="admin-workspace-bar">{data.event?.name ?? "Drink Pass"} / <strong>{TABS[active][0]}</strong></header>
+          <header className="admin-workspace-bar">{data.event?.name ?? "Drink Pass"} / <strong>{TABS[active][0]}</strong>
+            {!backendMode && <span> · Demo mode</span>}
+          </header>
           <div className="admin-content">
             {data.event && (
               <EventPicker event={data.event} events={data.events} onCreate={() => setPanel({ type: "event" })} />
@@ -243,8 +270,13 @@ export default function Admin() {
                 </div>
                 <div className="admin-table-panel">
                   <table className="admin-table" aria-label="Guests">
-                    <thead><tr>{["Guest name", "Staff ID", "Department", "Guest type", "Balance"]
-                      .map((column) => <th key={column} scope="col">{column === "Staff ID" && !cardEvent ? "Identifier" : column}</th>)}</tr></thead>
+                    <thead>
+                      <tr>
+                        {["Guest name", cardEvent ? "Staff ID" : "Identifier", "Department", "Guest type", "Balance"]
+                          .map((column) => <th key={column} scope="col">{column}</th>)}
+                        {canManageCards && <th scope="col">QR code</th>}
+                      </tr>
+                    </thead>
                     <tbody>{guests.map((guest) => (
                       <tr key={guest.id}>
                         <th scope="row">{guest.fullName}</th>
@@ -252,6 +284,10 @@ export default function Admin() {
                         <td>{guest.department}</td>
                         <td>{guest.role === "manager" ? "Manager" : "Staff"}</td>
                         <td>{guest.role === "manager" ? "Uncapped" : `${guest.remaining} left`}</td>
+                        {canManageCards && <td>
+                          <button type="button" className="text-link guest-card-link" aria-label={`Manage QR for ${guest.fullName}`}
+                            onClick={() => setPanel({ type: "guest-card", guest })}>Manage QR</button>
+                        </td>}
                       </tr>
                     ))}</tbody>
                   </table>
@@ -313,6 +349,7 @@ export default function Admin() {
       {active === "orders" && (
         <section className="print-orders">
           <h1>Drink Pass · Served drinks</h1>
+          {!backendMode && <p>Demo mode</p>}
           {data.event && <p>{data.event.name} · {data.event.date}</p>}
           <p>{date === "today" ? today : date === "all" ? "All dates" : date} · {bartender === "all" ? "All bartenders" : bartender}</p>
           {report ? report.map(({ role, title, total, countRows, detailRows }) => (
@@ -326,7 +363,10 @@ export default function Admin() {
         </section>
       )}
       {panel?.type === "event" && <EventDialog close={() => setPanel(null)} />}
-      {panel && panel.type !== "event" && (panel.type === "edit-stock" || panel.type === "add-stock"
+      {panel?.type === "guest-card" && canManageCards && (
+        <GuestCardDialog event={data.event.id} guest={panel.guest} close={() => setPanel(null)} />
+      )}
+      {panel && !["event", "guest-card"].includes(panel.type) && (panel.type === "edit-stock" || panel.type === "add-stock"
         ? <StockDialog action={panel.drink ? "update" : "add"} drink={panel.drink}
             notify={setNotice} close={() => setPanel(null)} />
         : <AdminDialog panel={panel} notify={setNotice} close={() => setPanel(null)}

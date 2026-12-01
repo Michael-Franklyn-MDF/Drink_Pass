@@ -17,7 +17,7 @@ export function isDemoMode() {
 
 export function Shell({ role, children }) {
   useEffect(() => {
-    document.title = `Drink Pass — ${role}`;
+    document.title = `${isDemoMode() && role !== "Physical cards" ? "demo-" : ""}Drink Pass — ${role}`;
   }, [role]);
 
   return (
@@ -32,7 +32,7 @@ export function Screen({ children, className = "", role }) {
     <section className={`screen screen-enter ${className}`}>
       <header className="top-bar">
         <span>Drink Pass</span>
-        <span>{role}</span>
+        <span>{role}{role === "Bartender" && isDemoMode() ? " · Demo mode" : ""}</span>
       </header>
       {children}
     </section>

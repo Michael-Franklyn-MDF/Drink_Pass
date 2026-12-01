@@ -662,6 +662,32 @@ body:has(.dialog[open]) {
   margin-top: 4px;
 }
 
+.guest-card-link { white-space: nowrap; }
+
+.guest-card-dialog[open] {
+  display: grid;
+  gap: 12px;
+}
+
+.guest-card-preview {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+.guest-card-preview img {
+  max-width: 100%;
+  height: auto;
+}
+
+.guest-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.guest-card-actions a { text-decoration: none; }
+
 .print-orders {
   display: none;
 }

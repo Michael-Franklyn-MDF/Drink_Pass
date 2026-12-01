@@ -45,7 +45,11 @@ test("old guest links show physical-card instructions without loading live data"
   expect(rpcCalls).toEqual([]);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Guest list" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in as Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Guest list" })).toHaveCount(0);
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.goto("/bartender");
+  await expect(page.getByRole("heading", { name: "Sign in as Bartender" })).toBeVisible();
 });
 
 test("the rehearsal scanner records one order and Admin exports it", async ({ page: bar, context }) => {
@@ -84,7 +88,8 @@ test("the rehearsal scanner records one order and Admin exports it", async ({ pa
 
   const admin = await context.newPage();
   await admin.setViewportSize({ width: 1280, height: 800 });
-  await admin.goto("/admin");
+  await admin.goto("/admin?demo=1");
+  await expect(admin.getByText("Demo mode")).toBeVisible();
   await expect(admin.getByRole("button", { name: "Stock" })).toHaveCount(0);
   await admin.getByRole("button", { name: "Orders" }).click();
   await admin.getByLabel("Filter by bartender").selectOption("Bar 2");
@@ -93,6 +98,7 @@ test("the rehearsal scanner records one order and Admin exports it", async ({ pa
   const downloadPromise = admin.waitForEvent("download");
   await admin.getByRole("button", { name: "Export spreadsheet" }).click();
   const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^demo-/);
   const rows = await readSheet(await download.path());
   expect(rows[0]).toEqual(["Total drinks", 1, null, null, null]);
   expect(rows).toContainEqual(["Taylor Demo", "STF-TEST", "Bar 2", expect.any(String), expect.any(String)]);
@@ -110,7 +116,7 @@ test("the rehearsal scanner records one order and Admin exports it", async ({ pa
 
 test("Admin still imports and adds Staff and Manager guests", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/admin");
+  await page.goto("/admin?demo=1");
   const workbook = await writeWorkbook([
     ["Full name", "Identifier", "Department", "Role", "Vouchers"],
     ["Imported Demo", "STF-IMPORT", "Operations", "staff", 3],
@@ -119,7 +125,7 @@ test("Admin still imports and adds Staff and Manager guests", async ({ page }) =
   ]).toBuffer();
   await page.getByRole("button", { name: "Import" }).click();
   const panel = page.getByRole("dialog");
-  await panel.getByLabel("Excel workbook").setInputFiles({
+  await panel.getByLabel("Guest list file").setInputFiles({
     name: "guests.xlsx",
     mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     buffer: workbook,
@@ -142,6 +148,37 @@ test("Admin still imports and adds Staff and Manager guests", async ({ page }) =
 
   await expect(page.getByRole("button", { name: "Stock" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /copy invitation/i })).toHaveCount(0);
+});
+
+test("Admin imports guest CSVs with text IDs and reports malformed files", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/admin?demo=1");
+  await page.getByRole("button", { name: "Import" }).click();
+  const panel = page.getByRole("dialog", { name: "Import guests" });
+  const download = page.waitForEvent("download");
+  await panel.getByRole("link", { name: "Download CSV template" }).click();
+  expect((await download).suggestedFilename()).toBe("drink-pass-guest-template.csv");
+  const header = "Full name,Staff ID,Department,Guest type,Drink allowance";
+  const file = panel.getByLabel("Guest list file");
+  const submit = panel.getByRole("button", { name: "Import", exact: true });
+  await file.setInputFiles({
+    name: "invalid.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(header + '\r\n"Unclosed quote,0001,Operations,Staff'),
+  });
+  await submit.click();
+  await expect(panel.getByRole("alert")).toContainText("Check the CSV format near line 2.");
+  await file.setInputFiles({
+    name: "Guests.CSV",
+    mimeType: "text/csv",
+    buffer: Buffer.from("\uFEFF" + header +
+      '\r\n"Taylor, ""Tay"" Demo",0007,Operations,Staff,0\r\n\r\nCSV Manager,0008,People,Manager\r\n' +
+      'Alex Kamau,STF-042,Operations,Staff\r\n'),
+  });
+  await submit.click();
+  await expect(page.getByText("2 imported. 1 duplicates skipped.")).toBeVisible();
+  await expect(page.getByRole("row", { name: /Taylor, "Tay" Demo.*0007.*0 left/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /CSV Manager.*0008.*Uncapped/ })).toBeVisible();
 });
 
 test("the rehearsal bartender can still manage the rehearsal drink list", async ({ page: bar }) => {
@@ -226,4 +263,62 @@ test("live Admin exports separate counts and order logs for Staff and Managers",
   await expect(page.getByRole("heading", { name: "Standard staff", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Managers", exact: true })).toBeVisible();
   await expect(page.getByRole("table")).toHaveCount(4);
+});
+
+test("live Admin views, downloads and deliberately replaces a guest QR", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const event = {
+    id: "10000000-1000-4000-8000-000000000001",
+    name: "Card event", date: "2026-11-27", usesCards: true, defaultVouchers: 5,
+  };
+  const guest = {
+    id: "10000000-1000-4000-8000-000000000002",
+    fullName: "Test Staff", identifier: "STAFF-QR", department: "Test", role: "staff", remaining: 4,
+  };
+  const original = "10000000-1000-4000-8000-000000000003";
+  const replacement = "10000000-1000-4000-8000-000000000004";
+  let cardId = original;
+  const calls = [];
+  await page.addInitScript(() => {
+    localStorage.setItem("drink-pass-auth-admin", JSON.stringify({
+      access_token: "local-test-token",
+      refresh_token: "local-test-refresh",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      user: { id: "test-admin" },
+    }));
+  });
+  await page.route("**/rest/v1/rpc/drink_pass_state", (route) => route.fulfill({
+    json: { event, events: [event], guests: [guest], drinks: [], orders: [] },
+  }));
+  await page.route("**/rest/v1/rpc/drink_pass_guest_card", (route) => {
+    const body = route.request().postDataJSON();
+    calls.push(body);
+    if (body.p_action === "replace") cardId = replacement;
+    return route.fulfill({ json: { cardId, cardType: "blue", qr: "v1." + cardId + ".signed" } });
+  });
+  await page.goto("/admin?event=" + event.id);
+  const row = page.getByRole("row", { name: /Test Staff/ });
+  await row.getByRole("button", { name: "Manage QR for Test Staff" }).click();
+  const dialog = page.getByRole("dialog", { name: "Guest QR code" });
+  const qr = dialog.getByRole("img", { name: "QR code for Test Staff" });
+  await expect(qr).toBeVisible();
+  const currentImage = await qr.getAttribute("src");
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("link", { name: "Download QR" }).click();
+  expect((await download).suggestedFilename()).toBe("drink-pass-STAFF-QR.png");
+  await dialog.getByRole("button", { name: "Regenerate QR" }).click();
+  await expect(dialog.getByText("The previous QR will stop working.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(calls).toHaveLength(1);
+  await expect(qr).toHaveAttribute("src", currentImage);
+  await dialog.getByRole("button", { name: "Regenerate QR" }).click();
+  await dialog.getByRole("button", { name: "Replace QR" }).click();
+  await expect(qr).not.toHaveAttribute("src", currentImage);
+  await expect(dialog.getByText("New QR generated.")).toBeVisible();
+  expect(calls).toEqual([
+    { p_event: event.id, p_guest: guest.id, p_action: "view" },
+    { p_event: event.id, p_guest: guest.id, p_action: "replace", p_expected_card: original },
+  ]);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(row.getByText("4 left")).toBeVisible();
 });
