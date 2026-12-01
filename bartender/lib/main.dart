@@ -458,6 +458,8 @@ class _Bartender extends StatefulWidget {
 
 class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   bool _working = false;
+  int _cameraAttempt = 0;
+  bool _cameraFailed = false;
   String _workingLabel = '';
   String? _lastScanned;
   GuestCard? _card;
@@ -487,9 +489,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_live case final live?) {
       live.reachable.addListener(_rebuild);
-      WidgetsBinding.instance.addObserver(this);
       _run(() async {
         await _refreshQueueAndConfirmation(live);
         unawaited(_syncQueue());
@@ -508,6 +510,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The permission prompt takes the app out of the foreground. The scanner
+    // does not restart by itself once it has failed, so retry it here.
+    if (state == AppLifecycleState.resumed && _cameraFailed) _retryCamera();
+    if (_live == null) return;
     if (state == AppLifecycleState.resumed) {
       _startSyncTimer();
       if (_syncing) {
@@ -520,6 +526,11 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       _syncTimer?.cancel();
     }
   }
+
+  void _retryCamera() => setState(() {
+    _cameraFailed = false;
+    _cameraAttempt++;
+  });
 
   void _rebuild() {
     if (mounted) setState(() {});
@@ -766,6 +777,22 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           IgnorePointer(
             child: Center(child: SvgPicture.asset('assets/scanner-guide.svg')),
           ),
+          // Keeps the white header readable over a bright camera feed.
+          const IgnorePointer(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xb3000000), Color(0x00000000)],
+                  ),
+                ),
+                child: SizedBox(height: 220, width: double.infinity),
+              ),
+            ),
+          ),
           Align(
             alignment: Alignment.topCenter,
             child: SafeArea(
@@ -947,6 +974,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   Widget _camera(BuildContext context, ValueChanged<String> onScanned) {
     return LayoutBuilder(
       builder: (context, size) => MobileScanner(
+        key: ValueKey(_cameraAttempt),
         scanWindow: Rect.fromCenter(
           center: Offset(size.maxWidth / 2, size.maxHeight / 2),
           width: 213,
@@ -963,16 +991,33 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
             }
           }
         },
-        errorBuilder: (context, error) => const Center(
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 24),
-            child: Text(
-              'Camera unavailable. Check camera permission and try again.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white),
+        errorBuilder: (context, error) {
+          _cameraFailed = true;
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 12,
+                children: [
+                  const Text(
+                    'Camera unavailable. Check camera permission and try again.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white),
+                  ),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white),
+                    ),
+                    onPressed: _retryCamera,
+                    child: const Text('Try again'),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
