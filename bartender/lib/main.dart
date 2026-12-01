@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'confirmation_store.dart';
+import 'analytics.dart';
 import 'app_button.dart';
 import 'launch_gate.dart';
 import 'launch_palette.dart';
@@ -25,6 +26,20 @@ Future<void> main() async {
   final backend = endpoint.isEmpty
       ? DemoBackend()
       : LiveBackend(Uri.parse(endpoint), deviceKey);
+  // Analytics are on only when the build includes a PostHog project token.
+  const posthogToken = String.fromEnvironment('DRINK_PASS_POSTHOG_KEY');
+  final analytics = posthogToken.isEmpty
+      ? const NoAnalytics()
+      : await PostHogAnalytics.start(
+          projectToken: posthogToken,
+          host: const String.fromEnvironment(
+            'DRINK_PASS_POSTHOG_HOST',
+            defaultValue: 'https://us.i.posthog.com',
+          ),
+          eventId: const String.fromEnvironment('DRINK_PASS_EVENT_ID'),
+          deviceId: const String.fromEnvironment('DRINK_PASS_DEVICE_ID'),
+          live: endpoint.isNotEmpty,
+        );
   final showReveal =
       await launchClaim &&
       !binding.platformDispatcher.accessibilityFeatures.disableAnimations;
@@ -32,6 +47,7 @@ Future<void> main() async {
   runApp(
     DrinkPassApp(
       backend: backend,
+      analytics: analytics,
       launchArtwork: showReveal ? await LaunchArtwork.load() : null,
     ),
   );
@@ -415,13 +431,18 @@ class DrinkPassApp extends StatelessWidget {
     required this.backend,
     this.scannerBuilder,
     this.launchArtwork,
+    this.analytics = const NoAnalytics(),
   });
   final BartenderBackend backend;
   final ScannerBuilder? scannerBuilder;
   final LaunchArtwork? launchArtwork;
+  final Analytics analytics;
 
-  Widget _scanner(BuildContext context) =>
-      _Bartender(backend: backend, scannerBuilder: scannerBuilder);
+  Widget _scanner(BuildContext context) => _Bartender(
+    backend: backend,
+    scannerBuilder: scannerBuilder,
+    analytics: analytics,
+  );
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -438,9 +459,14 @@ class DrinkPassApp extends StatelessWidget {
 }
 
 class _Bartender extends StatefulWidget {
-  const _Bartender({required this.backend, this.scannerBuilder});
+  const _Bartender({
+    required this.backend,
+    this.scannerBuilder,
+    required this.analytics,
+  });
   final BartenderBackend backend;
   final ScannerBuilder? scannerBuilder;
+  final Analytics analytics;
 
   @override
   State<_Bartender> createState() => _BartenderState();
@@ -477,6 +503,12 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   Timer? _toastTimer;
   static const toastFor = Duration(seconds: 4);
   ({String guest, DateTime time})? _lastDrink;
+
+  // Time the bartender spends on the Verify guest screen.
+  final _verifyTimer = Stopwatch();
+
+  void _track(String event, [Map<String, Object> properties = const {}]) =>
+      widget.analytics.track(event, properties);
 
   LiveBackend? get _live => switch (widget.backend) {
     final LiveBackend live => live,
@@ -554,6 +586,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     }
     final session = _foregroundSession;
     final scans = _queue.scans;
+    final timer = Stopwatch()..start();
     setState(() {
       _syncing = true;
       _syncError = null;
@@ -583,6 +616,11 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       }
       if (!_foreground || session != _foregroundSession) return;
       final updated = await live.finishSync(DateTime.now());
+      _track('queue_synced', {
+        'result': 'ok',
+        'scans': scans.length,
+        'duration_ms': timer.elapsedMilliseconds,
+      });
       if (mounted) {
         setState(
           () => _queue = ScanQueue(
@@ -592,6 +630,12 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         );
       }
     } on CardFailure catch (failure) {
+      _track('queue_synced', {
+        'result': 'failed',
+        'reason': failure.reason,
+        'scans': scans.length,
+        'duration_ms': timer.elapsedMilliseconds,
+      });
       if (mounted) setState(() => _syncError = failure.reason);
     } finally {
       if (mounted) {
@@ -638,26 +682,59 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           (_offline ||
               _pendingConfirmation ||
               _queue.scans.any((scan) => scan.qr == qr))) {
-        await _saveScan(live, qr, time);
+        await _saveScan(
+          live,
+          qr,
+          time,
+          reason: _offline
+              ? 'offline'
+              : _pendingConfirmation
+              ? 'confirmation_pending'
+              : 'already_queued',
+        );
         return;
       }
+      final timer = Stopwatch()..start();
       try {
         final found = await widget.backend.lookup(qr);
+        _track('card_checked', {
+          'result': 'ok',
+          'duration_ms': timer.elapsedMilliseconds,
+          'guest_type': found.isManager ? 'manager' : 'staff',
+          if (found.drinksLeft case final left?) 'drinks_left': left,
+        });
         if (mounted)
           setState(() {
             _qr = qr;
             _card = found;
+            _verifyTimer
+              ..reset()
+              ..start();
           });
       } on CardFailure catch (failure) {
+        _track('card_checked', {
+          'result': failure.retryable ? 'offline' : 'refused',
+          'reason': failure.reason,
+          'duration_ms': timer.elapsedMilliseconds,
+        });
         if (!failure.retryable || live == null) rethrow;
         if (mounted) setState(() => _offline = true);
-        await _saveScan(live, qr, time);
+        await _saveScan(live, qr, time, reason: 'offline');
       }
     }, label: 'Checking card…');
   }
 
-  Future<void> _saveScan(LiveBackend live, String qr, DateTime time) async {
+  Future<void> _saveScan(
+    LiveBackend live,
+    String qr,
+    DateTime time, {
+    required String reason,
+  }) async {
     final queue = await live.queueScan(qr, time);
+    _track('scan_saved_for_sync', {
+      'reason': reason,
+      'queue_size': queue.scans.length,
+    });
     if (mounted)
       setState(() {
         _queue = queue;
@@ -669,8 +746,24 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   Future<void> _confirm() => _run(() async {
     final live = _live;
     final left = _card?.drinksLeft;
+    final timer = Stopwatch()..start();
     try {
-      final result = await widget.backend.redeem(_qr!);
+      final ServedDrink result;
+      try {
+        result = await widget.backend.redeem(_qr!);
+      } on CardFailure catch (failure) {
+        _track('drink_confirm_failed', {
+          'reason': failure.reason,
+          'retryable': failure.retryable,
+          'duration_ms': timer.elapsedMilliseconds,
+        });
+        rethrow;
+      }
+      _track('drink_confirmed', {
+        'duration_ms': timer.elapsedMilliseconds,
+        'verify_ms': _verifyTimer.elapsedMilliseconds,
+        'from_queue': _showQueue,
+      });
       if (!mounted) return;
       setState(() => _served = result);
       // The drink is recorded, so clear the saved confirmation and go
@@ -705,7 +798,17 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   Future<void> _recover(LiveBackend backend) => _run(() async {
     _recovering = true;
     try {
-      final result = await backend.recoverConfirmation();
+      final ServedDrink result;
+      try {
+        result = await backend.recoverConfirmation();
+      } on CardFailure catch (failure) {
+        _track('confirmation_recovered', {
+          'result': 'failed',
+          'reason': failure.reason,
+        });
+        rethrow;
+      }
+      _track('confirmation_recovered', {'result': 'ok'});
       if (mounted) setState(() => _served = result);
     } finally {
       await _refreshQueueAndConfirmation(backend);
@@ -758,10 +861,14 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   void _showGuest(QueuedScan scan, GuestCard card) => setState(() {
     _qr = scan.qr;
     _card = card;
+    _verifyTimer
+      ..reset()
+      ..start();
   });
 
   Future<void> _dismiss(LiveBackend live, QueuedScan scan) => _run(() async {
     final queue = await live.dismissScan(scan);
+    _track('queued_scan_dismissed', {'queue_size': queue.scans.length});
     if (mounted)
       setState(() {
         _queue = queue;
@@ -1096,6 +1203,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
             }
           },
           errorBuilder: (context, error) {
+            if (!_cameraFailed) {
+              _track('camera_failed', {'error': error.errorCode.name});
+            }
             _cameraFailed = true;
             return Center(
               child: Padding(
