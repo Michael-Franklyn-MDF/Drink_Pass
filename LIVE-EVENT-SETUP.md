@@ -222,7 +222,7 @@ The event phones are registered to the **real** event. They can look up its card
 
 ### At the Admin desk
 
-- **Watch Orders** to see drinks arriving from every bar.
+- **Watch the Overview** (Admin opens on it). It updates by itself every few seconds: drinks served, guests served, staff drinks left, drinks per hour and per bartender, and the latest drinks. Open **Orders** for the full list.
 - **Walk-in guest:** **Guests → Add guest**, then **Manage QR → Download QR** and print or show it.
 - **Lost card:** **Manage QR → Regenerate QR**, then hand over the new code. The old card stops working.
 - **Lost phone:** switch it off (section 6, "Replacing or switching off a phone") and move that bar to the spare.

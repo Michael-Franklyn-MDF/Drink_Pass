@@ -119,6 +119,7 @@ test("the rehearsal scanner records one order and Admin exports it", async ({ pa
 test("Admin still imports and adds Staff and Manager guests", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/admin?demo=1");
+  await page.getByRole("button", { name: "Guests", exact: true }).click();
   const workbook = await writeWorkbook([
     ["Full name", "Identifier", "Department", "Role", "Vouchers"],
     ["Imported Demo", "STF-IMPORT", "Operations", "staff", 3],
@@ -155,6 +156,7 @@ test("Admin still imports and adds Staff and Manager guests", async ({ page }) =
 test("Admin imports guest CSVs with text IDs and reports malformed files", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/admin?demo=1");
+  await page.getByRole("button", { name: "Guests", exact: true }).click();
   await page.getByRole("button", { name: "Import" }).click();
   const panel = page.getByRole("dialog", { name: "Import guests" });
   const download = page.waitForEvent("download");
@@ -186,6 +188,7 @@ test("Admin imports guest CSVs with text IDs and reports malformed files", async
 test("the Excel guest template has a Guest type dropdown and a self-filling allowance", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/admin?demo=1");
+  await page.getByRole("button", { name: "Guests", exact: true }).click();
   await page.getByRole("button", { name: "Import" }).click();
   const panel = page.getByRole("dialog", { name: "Import guests" });
   const download = page.waitForEvent("download");
@@ -290,6 +293,7 @@ test("live Admin exports separate counts and order logs for Staff and Managers",
     json: { event, events: [event], guests: [guest], drinks: [], orders },
   }));
   await page.goto("/?backend=1&role=admin&event=" + event.id);
+  await page.getByRole("button", { name: "Guests", exact: true }).click();
   await expect(page.getByRole("row", { name: /Test Manager.*Manager/ })).toBeVisible();
   const sidebar = page.getByRole("complementary");
   await expect(sidebar.getByLabel("Event")).toHaveValue(event.id);
@@ -362,6 +366,7 @@ test("live Admin views, downloads and deliberately replaces a guest QR", async (
     return route.fulfill({ json: { cardId, cardType: "blue", qr: "v1." + cardId + ".signed" } });
   });
   await page.goto("/admin?event=" + event.id);
+  await page.getByRole("button", { name: "Guests", exact: true }).click();
   const row = page.getByRole("row", { name: /Test Staff/ });
   await row.getByRole("button", { name: "Manage QR for Test Staff" }).click();
   const dialog = page.getByRole("dialog", { name: "Guest QR code" });
@@ -421,6 +426,7 @@ test("live Admin downloads every guest QR as a ZIP for printing", async ({ page 
     return route.fulfill({ json: { eventName: event.name, cards, skipped } });
   });
   await page.goto("/admin?event=" + event.id);
+  await page.getByRole("button", { name: "Guests", exact: true }).click();
 
   await page.getByRole("button", { name: "Download all QR codes" }).click();
   const dialog = page.getByRole("dialog", { name: "Download all QR codes" });
@@ -449,4 +455,64 @@ test("live Admin downloads every guest QR as a ZIP for printing", async ({ page 
   ]);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
+});
+
+test("live Admin opens on an overview that keeps up with new drinks", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const event = {
+    id: "10000000-1000-4000-8000-000000000001",
+    name: "Card event", date: "2026-11-27", usesCards: true, defaultVouchers: 5,
+  };
+  const guests = [
+    { id: "staff", fullName: "Test Staff", identifier: "STF-TEST", department: "Ops", role: "staff", allowance: 5, remaining: 3 },
+    { id: "other", fullName: "Other Staff", identifier: "STF-OTHER", department: "Ops", role: "staff", allowance: 5, remaining: 5 },
+    { id: "manager", fullName: "Test Manager", identifier: "MGR-TEST", department: "Ops", role: "manager", allowance: 5, remaining: null },
+  ];
+  const guest = (id) => {
+    const { fullName, identifier, role } = guests.find((item) => item.id === id);
+    return { id, fullName, staffId: identifier, role };
+  };
+  const start = new Date(2026, 10, 27, 20, 0).getTime();
+  const orders = [
+    { id: "first", guest: guest("staff"), scannedAt: start - 50 * 60_000, bartender: "Bar 1" },
+    { id: "second", guest: guest("manager"), scannedAt: start - 20 * 60_000, bartender: "Bar 2" },
+    { id: "third", guest: guest("staff"), scannedAt: start - 5 * 60_000, bartender: "Bar 1" },
+  ];
+  await page.clock.install({ time: start });
+  await page.addInitScript(() => {
+    localStorage.setItem("drink-pass-auth-admin", JSON.stringify({
+      access_token: "local-test-token", refresh_token: "local-test-refresh",
+      expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "test-admin" },
+    }));
+  });
+  let requests = 0;
+  await page.route("**/rest/v1/rpc/drink_pass_state", (route) => {
+    requests += 1;
+    return route.fulfill({ json: { event, events: [event], guests, drinks: [], orders } });
+  });
+  await page.goto("/admin?event=" + event.id);
+
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  const tile = (name) => page.getByRole("region", { name, exact: true });
+  await expect(tile("Drinks served")).toContainText("3");
+  await expect(tile("Drinks served")).toContainText("Staff 2");
+  await expect(tile("Drinks served")).toContainText("Managers 1");
+  await expect(tile("Guests served")).toContainText("2 / 3");
+  await expect(tile("Staff drinks left")).toContainText("8 / 10");
+  await expect(tile("Last drink")).toContainText("5 min ago");
+  await expect(page.locator(".bar-list li").first()).toHaveText(/Bar 1\s*2/);
+  await expect(page.getByRole("table", { name: "Latest drinks" }).getByRole("row").nth(1)).toContainText("Test Staff");
+
+  // A drink confirmed at a bar appears without reloading the page.
+  const before = requests;
+  orders.push({ id: "fourth", guest: guest("other"), scannedAt: start + 10_000, bartender: "Bar 2" });
+  guests[1].remaining = 4;
+  await page.clock.runFor(3_000);
+  await expect.poll(() => requests).toBeGreaterThan(before);
+  await expect(tile("Drinks served")).toContainText("4");
+  await expect(tile("Guests served")).toContainText("3 / 3");
+  await expect(tile("Last drink")).toContainText("just now");
+
+  await page.getByRole("button", { name: "See all" }).click();
+  await expect(page.getByRole("heading", { name: "Served drinks" })).toBeVisible();
 });

@@ -6,10 +6,11 @@ import { EventDialog, EventPicker, formatEventDate } from "./AdminEventSetup.jsx
 import { cardReport, cardReportSheets, COUNT_COLUMNS, DETAIL_COLUMNS } from "./cardReport.js";
 import BulkCardDialog from "./BulkCardDialog.jsx";
 import GuestCardDialog from "./GuestCardDialog.jsx";
+import Overview from "./Overview.jsx";
 import { useSession } from "./session.js";
 import { Dialog, ScreenTitle, TextField } from "./ui.jsx";
 
-const TABS = { guests: ["Guest list", "Guests"], orders: ["Served drinks", "Orders"] };
+const TABS = { overview: ["Overview", "Overview"], guests: ["Guest list", "Guests"], orders: ["Served drinks", "Orders"] };
 const NAV_TABS = Object.entries(TABS).map(([id, [, label]]) => ({ id, label }));
 const SIDEBAR_KEY = "drink-pass-admin-sidebar";
 const IMPORT_COLUMNS = ["Full name", "Identifier", "Department", "Guest type", "Identifier type", "Drink allowance"];
@@ -229,7 +230,7 @@ export default function Admin() {
   const canManageCards = backendMode && data.event?.usesCards === true;
   const session = useSession();
   const [collapsed, setCollapsed] = useState(readCollapsed);
-  const [active, setActive] = useState("guests");
+  const [active, setActive] = useState("overview");
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState(null);
   const [date, setDate] = useState(backendMode ? "all" : "today");
@@ -334,6 +335,9 @@ export default function Admin() {
                 )}
               </div>
             </div>
+            {active === "overview" && (
+              <Overview guests={data.guests} orders={data.orders} onShowOrders={() => setActive("orders")} />
+            )}
             {active === "guests" && (
               <>
                 <div className="admin-search">
