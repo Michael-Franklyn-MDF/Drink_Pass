@@ -9,7 +9,8 @@ const usage = `Usage: node supabase/ops/provision.mjs <cards|register-device|rep
   register-device --label LABEL --bartender NAME --bar BAR --endpoint URL [--credentials PATH]
   replace-device --device UUID --label LABEL --bartender NAME --bar BAR --endpoint URL [--credentials PATH]
   revoke-device --device UUID
-Uses libpq connection settings. Dry run is the default. See supabase/ops/README.md.`;
+Uses libpq connection settings. Dry run is the default. See supabase/ops/README.md.
+Device commands accept --print-sql to print the SQL for the Supabase SQL Editor instead of running psql.`;
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const keyPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -79,16 +80,27 @@ async function main() {
   if (!Object.hasOwn(optionsByAction, action)) throw new Error('Choose a provisioning command from --help.');
   const { values } = parseArgs({ args, options: {
     apply: { type: 'boolean', default: false }, event: { type: 'string' },
+    'print-sql': { type: 'boolean', default: false },
     ...Object.fromEntries(optionsByAction[action].map(option => [option, { type: 'string' }])),
   } });
   const event = requireId(values.event, 'event');
   const input = { action, event, apply: values.apply };
+  const printSql = values['print-sql'];
+  if (printSql && action === 'cards') {
+    throw new Error('--print-sql is for device commands. Use Download all QR codes in Admin for cards.');
+  }
   const sql = await readFile(new URL('./provision.sql', import.meta.url), 'utf8');
 
   function run(apply = input.apply) {
     // Base64 embeds parameter data in a SQL literal without injecting SQL syntax.
     const data = Buffer.from(JSON.stringify({ ...input, apply })).toString('base64');
     const query = `begin;\n${sql}\nselect pg_temp.provision(convert_from(decode('${data}', 'base64'), 'UTF8')::jsonb);\ncommit;\n`;
+    // The SQL carries only the key's SHA-256 hash, never the device key.
+    if (printSql) {
+      // The SQL Editor can reuse a session, so drop a helper left by an earlier paste.
+      process.stdout.write(query.replace('begin;\n', 'begin;\ndrop function if exists pg_temp.provision(jsonb);\n'));
+      return null;
+    }
     const result = spawnSync('psql', ['-XqAtw', '-v', 'ON_ERROR_STOP=1'], {
       input: query, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
       env: { ...process.env, PGCONNECT_TIMEOUT: process.env.PGCONNECT_TIMEOUT || '8' },
@@ -126,7 +138,8 @@ async function main() {
 
   if (action === 'revoke-device') {
     input.id = requireId(values.device, 'device');
-    console.log(JSON.stringify(run(), null, 2));
+    const result = run();
+    if (result) console.log(JSON.stringify(result, null, 2));
     return;
   }
 
@@ -154,11 +167,12 @@ async function main() {
   input.id = credentials.DRINK_PASS_DEVICE_ID;
   input.hash = createHash('sha256').update(credentials.DRINK_PASS_DEVICE_KEY).digest('hex');
   if (input.apply && !existing) {
-    run(false);
+    if (!printSql) run(false);
     // Persist the key before committing a hash so a rerun can recover an interrupted registration.
     await writeProtected(values.credentials, credentials);
   }
-  console.log(JSON.stringify(run(), null, 2));
+  const result = run();
+  if (result) console.log(JSON.stringify(result, null, 2));
 }
 
 main().catch(error => {
