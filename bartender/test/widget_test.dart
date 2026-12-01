@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:drink_pass_bartender/confirmation_store.dart';
 import 'package:drink_pass_bartender/main.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -147,6 +151,165 @@ void main() {
     expect(find.text('Scan next'), findsOneWidget);
     expect(find.text('Drink recorded'), findsNothing);
   });
+  testWidgets('offline scans sync in order and require explicit confirmation', (
+    tester,
+  ) async {
+    final backend = _QueueBackend(_MemoryStore(null));
+    var nextQr = 'first';
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: backend,
+        scannerBuilder: (_, scanned) => TextButton(
+          onPressed: () => scanned(nextQr),
+          child: const Text('Read card'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> scan(String qr) async {
+      nextQr = qr;
+      await tester.tap(find.text('Enable camera'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Read card'));
+      await tester.pumpAndSettle();
+    }
+
+    await scan('first');
+    expect(
+      find.text('Saved for sync. Wait for confirmation before serving.'),
+      findsOneWidget,
+    );
+    await scan('expired');
+    await scan('first');
+    expect(backend.lookups, ['first']);
+    expect(find.text('Scan queue (2)'), findsOneWidget);
+
+    await tester.tap(find.text('Scan queue (2)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sync now'));
+    await tester.pumpAndSettle();
+    expect(backend.lookups, ['first', 'first']);
+    expect(find.text('Waiting for sync'), findsNWidgets(2));
+    expect(backend.confirmations, isEmpty);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    backend.online = true;
+    await tester.pump(const Duration(minutes: 5));
+    expect(backend.lookups, hasLength(2));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(backend.lookups, ['first', 'first', 'first', 'expired']);
+    expect(find.text('Alex Kamau · Ready to verify'), findsOneWidget);
+    expect(find.text('This pass has expired'), findsOneWidget);
+    expect(find.textContaining('Last successful sync:'), findsOneWidget);
+    expect(backend.confirmations, isEmpty);
+
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpAndSettle();
+    expect(backend.lookups.skip(4), ['first', 'expired']);
+    expect(backend.confirmations, isEmpty);
+    await tester.tap(find.text('Dismiss').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Scan queue (1)'), findsOneWidget);
+    await tester.tap(find.text('Verify guest'));
+    await tester.pumpAndSettle();
+    expect(backend.confirmations, isEmpty);
+    await tester.tap(find.text('Confirm drink'));
+    await tester.pumpAndSettle();
+    expect(backend.confirmations, ['first']);
+    expect(find.text('Drink recorded'), findsOneWidget);
+  });
+
+  testWidgets('launch syncs a previously saved scan', (tester) async {
+    final store = _MemoryStore(null);
+    final beforeRestart = _QueueBackend(store);
+    await beforeRestart.queueScan('first', DateTime.now());
+    final afterRestart = _QueueBackend(store)..online = true;
+    await tester.pumpWidget(DrinkPassApp(backend: afterRestart));
+    await tester.pumpAndSettle();
+    expect(afterRestart.lookups, ['first']);
+    expect(afterRestart.confirmations, isEmpty);
+    expect(find.text('Scan queue (1)'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a saved result can be recovered while the scanner remains available',
+    (tester) async {
+      final endpoint = Uri.parse('https://example.invalid/functions/v1/');
+      const key = 'test-device-key';
+      final store = _MemoryStore((
+        scope: sha256.convert(utf8.encode('$endpoint\n$key')).toString(),
+        qr: 'test-qr',
+        requestId: 'test-request',
+        served: (
+          guest: 'Test Guest',
+          staffId: 'TEST-ID',
+          time: DateTime.utc(2026, 11, 28, 12),
+        ),
+      ));
+      await tester.pumpWidget(
+        DrinkPassApp(
+          backend: LiveBackend(endpoint, key, store: store),
+          scannerBuilder: (_, scanned) => TextButton(
+            onPressed: () => scanned('next-card'),
+            child: const Text('Read next card'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Enable camera'), findsOneWidget);
+      await tester.tap(find.text('Enable camera'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Read next card'));
+      await tester.pumpAndSettle();
+      expect(find.text('Scan queue (1)'), findsOneWidget);
+      expect(find.text('Confirm drink'), findsNothing);
+      await tester.tap(find.text('Recover confirmation'));
+      await tester.pumpAndSettle();
+      expect(find.text('Test Guest'), findsOneWidget);
+      expect(
+        find.text(
+          'Check whether this drink was already handed over before serving.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Enable camera'), findsNothing);
+      await tester.tap(find.text('Acknowledge and scan next'));
+      await tester.pumpAndSettle();
+      expect(store.state.pending, isNull);
+      expect(find.text('Scan queue (1)'), findsOneWidget);
+      expect(find.text('Enable camera'), findsOneWidget);
+    },
+  );
+}
+
+class _QueueBackend extends LiveBackend {
+  _QueueBackend(ConfirmationStore store)
+    : super(
+        Uri.parse('https://example.invalid/functions/v1/'),
+        'key',
+        store: store,
+      );
+
+  final lookups = <String>[];
+  final confirmations = <String>[];
+  bool online = false;
+
+  @override
+  Future<GuestCard> lookup(String qr) async {
+    lookups.add(qr);
+    if (!online)
+      throw const CardFailure('Connection interrupted', retryable: true);
+    if (qr == 'expired') throw const CardFailure('This pass has expired');
+    return const GuestCard('Alex Kamau', null, 'Operations', 'Blue · Staff', 5);
+  }
+
+  @override
+  Future<ServedDrink> redeem(String qr) async {
+    confirmations.add(qr);
+    return (guest: 'Alex Kamau', staffId: null, time: DateTime.now());
+  }
 }
 
 class _StaffCardBackend implements BartenderBackend {
@@ -165,4 +328,23 @@ class _StaffCardBackend implements BartenderBackend {
   @override
   Future<ServedDrink> redeem(String qr) async =>
       throw StateError('This test does not confirm a drink.');
+}
+
+class _MemoryStore extends ConfirmationStore {
+  _MemoryStore(PendingConfirmation? pending)
+    : state = BartenderStorage(pending: pending);
+
+  BartenderStorage state;
+
+  @override
+  Future<BartenderStorage> read() async => state;
+
+  @override
+  Future<T> update<T>(
+    (BartenderStorage, T) Function(BartenderStorage) change,
+  ) async {
+    final (updated, result) = change(state);
+    state = updated;
+    return result;
+  }
 }
