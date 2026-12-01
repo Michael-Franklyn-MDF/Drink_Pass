@@ -277,8 +277,11 @@ export default function Admin() {
         <aside className="admin-sidebar">
           <div className="admin-sidebar-top">
             <div className="admin-brand">
-              <img src="/assets/drinkpass-mark.svg" alt="" width="32" height="32" />
-              <span className="admin-brand-text"><strong>Drink Pass</strong><span>Admin workspace</span></span>
+              <img className="admin-brand-mark" src="/assets/brand/mark.svg" alt="Drink Pass" width="32" height="32" />
+              <span className="admin-brand-text">
+                <img src="/assets/brand/lockup-horizontal.svg" alt="Drink Pass" height="28" />
+                <span>Admin workspace</span>
+              </span>
             </div>
             <button type="button" className="admin-sidebar-toggle" onClick={toggleSidebar} aria-expanded={!collapsed}
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
