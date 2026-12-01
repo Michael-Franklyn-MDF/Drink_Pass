@@ -429,18 +429,6 @@ class DrinkPassApp extends StatelessWidget {
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: brandCharcoal),
       scaffoldBackgroundColor: launchBackground,
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: brandCharcoal,
-          foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(52),
-          alignment: Alignment.centerLeft,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-      ),
     ),
     home: switch (launchArtwork) {
       final artwork? => LaunchGate(artwork: artwork, destination: _scanner),
@@ -488,6 +476,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   int _toastId = 0;
   Timer? _toastTimer;
   static const toastFor = Duration(seconds: 4);
+  Timer? _buzzTimer;
 
   LiveBackend? get _live => switch (widget.backend) {
     final LiveBackend live => live,
@@ -514,6 +503,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
     _toastTimer?.cancel();
+    _buzzTimer?.cancel();
     super.dispose();
   }
 
@@ -629,6 +619,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       await action();
     } on CardFailure catch (failure) {
       if (!mounted) return;
+      if (!failure.retryable) _buzzDoNotServe();
       setState(() {
         _refusal = failure;
         _retry = failure.retryable ? () => _run(action, label: label) : null;
@@ -733,6 +724,16 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     } else {
       _next();
     }
+  }
+
+  /// Two sharp buzzes, so "do not serve" can be felt without looking.
+  void _buzzDoNotServe() {
+    HapticFeedback.heavyImpact();
+    _buzzTimer?.cancel();
+    _buzzTimer = Timer(
+      const Duration(milliseconds: 180),
+      HapticFeedback.heavyImpact,
+    );
   }
 
   void _showToast(ServedDrink served, int? drinksLeft) {
@@ -919,7 +920,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                         ),
                       if (live != null && _pendingConfirmation)
                         _recoveryAction(live),
-                      if (live != null)
+                      // The status strip also opens the queue, so this only
+                      // shows when scans are waiting.
+                      if (live != null && _queue.scans.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
                           child: GlassButton(
@@ -1066,51 +1069,54 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   }
 
   Widget _camera(BuildContext context, ValueChanged<String> onScanned) {
-    return LayoutBuilder(
-      builder: (context, size) => MobileScanner(
-        key: ValueKey(_cameraAttempt),
-        scanWindow: Rect.fromCenter(
-          center: Offset(size.maxWidth / 2, size.maxHeight / 2),
-          width: 213,
-          height: 224,
-        ),
-        onDetect: (capture) {
-          for (final barcode in capture.barcodes) {
-            final raw = barcode.rawValue;
-            if (barcode.format == BarcodeFormat.qrCode &&
-                raw != null &&
-                raw.isNotEmpty) {
-              onScanned(raw);
-              return;
+    return _CameraView(
+      key: ValueKey(_cameraAttempt),
+      builder: (context, controller) => LayoutBuilder(
+        builder: (context, size) => MobileScanner(
+          controller: controller,
+          scanWindow: Rect.fromCenter(
+            center: Offset(size.maxWidth / 2, size.maxHeight / 2),
+            width: 213,
+            height: 224,
+          ),
+          onDetect: (capture) {
+            for (final barcode in capture.barcodes) {
+              final raw = barcode.rawValue;
+              if (barcode.format == BarcodeFormat.qrCode &&
+                  raw != null &&
+                  raw.isNotEmpty) {
+                onScanned(raw);
+                return;
+              }
             }
-          }
-        },
-        errorBuilder: (context, error) {
-          _cameraFailed = true;
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 12,
-                children: [
-                  const Text(
-                    'Camera unavailable. Check camera permission and try again.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white),
-                  ),
-                  GlassButton(
-                    tone: GlassTone.onDark,
-                    height: 44,
-                    expand: false,
-                    onPressed: _retryCamera,
-                    child: const Text('Try again'),
-                  ),
-                ],
+          },
+          errorBuilder: (context, error) {
+            _cameraFailed = true;
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 12,
+                  children: [
+                    const Text(
+                      'Camera unavailable. Check camera permission and try again.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white),
+                    ),
+                    GlassButton(
+                      tone: GlassTone.onDark,
+                      height: 44,
+                      expand: false,
+                      onPressed: _retryCamera,
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -1371,6 +1377,87 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       ],
     );
   }
+}
+
+/// Owns the camera so the bartender can switch on the phone's light.
+///
+/// The scanner only follows app pauses and resumes by itself when it owns
+/// the controller, so this widget does that here instead.
+class _CameraView extends StatefulWidget {
+  const _CameraView({super.key, required this.builder});
+
+  final Widget Function(BuildContext, MobileScannerController) builder;
+
+  @override
+  State<_CameraView> createState() => _CameraViewState();
+}
+
+class _CameraViewState extends State<_CameraView> with WidgetsBindingObserver {
+  final _controller = MobileScannerController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_controller.value.hasCameraPermission) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        unawaited(_controller.start());
+      case AppLifecycleState.inactive:
+        unawaited(_controller.stop());
+      case _:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_controller.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      widget.builder(context, _controller),
+      // Sits just below the scan frame.
+      Center(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 330),
+          child: ValueListenableBuilder(
+            valueListenable: _controller,
+            builder: (context, state, _) {
+              if (!state.isRunning ||
+                  state.torchState == TorchState.unavailable) {
+                return const SizedBox.shrink();
+              }
+              final on = state.torchState == TorchState.on;
+              return GlassButton(
+                tone: GlassTone.onDark,
+                height: 48,
+                expand: false,
+                onPressed: () => unawaited(_controller.toggleTorch()),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    Icon(on ? Icons.flashlight_off : Icons.flashlight_on),
+                    Text(on ? 'Light off' : 'Light'),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 class _SuccessToast extends StatelessWidget {
@@ -1654,7 +1741,13 @@ class _StatusStrip extends StatelessWidget {
       color: Colors.white,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
-        onTap: onTap,
+        onTap: switch (onTap) {
+          final tap? => () {
+            HapticFeedback.lightImpact();
+            tap();
+          },
+          null => null,
+        },
         borderRadius: BorderRadius.circular(20),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

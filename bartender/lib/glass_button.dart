@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'launch_palette.dart';
@@ -113,9 +114,19 @@ class GlassButton extends StatelessWidget {
       ),
     );
 
+    // A short tap on every press; main actions get a firmer one.
+    final pressed = switch (onPressed) {
+      final action? => () {
+        tone == GlassTone.prominent
+            ? HapticFeedback.mediumImpact()
+            : HapticFeedback.lightImpact();
+        action();
+      },
+      null => null,
+    };
     final button = tone == GlassTone.prominent
-        ? FilledButton(onPressed: onPressed, style: style, child: child)
-        : TextButton(onPressed: onPressed, style: style, child: child);
+        ? FilledButton(onPressed: pressed, style: style, child: child)
+        : TextButton(onPressed: pressed, style: style, child: child);
 
     return AnimatedOpacity(
       opacity: enabled ? 1 : 0.45,
