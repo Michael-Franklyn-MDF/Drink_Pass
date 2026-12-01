@@ -18,6 +18,8 @@ declare
   second_device uuid := gen_random_uuid();
   inactive_device uuid := gen_random_uuid();
   request_id uuid := gen_random_uuid();
+  unknown_request_id uuid := gen_random_uuid();
+  inactive_request_id uuid := gen_random_uuid();
   first_hash text := repeat('a', 64);
   second_hash text := repeat('b', 64);
   response jsonb;
@@ -50,12 +52,20 @@ begin
     raise exception 'Lookup must show guest identity and balance without recording anything';
   end if;
 
-  if public.drink_pass_card_redeem(repeat('d', 64), staff_card, gen_random_uuid())->>'status' is distinct from 'unknown_device'
-     or public.drink_pass_card_redeem(repeat('c', 64), staff_card, gen_random_uuid())->>'status' is distinct from 'unknown_device'
+  if public.drink_pass_card_redeem(repeat('d', 64), staff_card, unknown_request_id)->>'status' is distinct from 'unknown_device'
+     or public.drink_pass_card_redeem(repeat('c', 64), staff_card, inactive_request_id)->>'status' is distinct from 'unknown_device'
      or public.drink_pass_card_redeem(first_hash, null, gen_random_uuid())->>'status' is distinct from 'invalid_signature'
      or public.drink_pass_card_redeem(first_hash, gen_random_uuid(), gen_random_uuid())->>'status' is distinct from 'card_not_found'
      or public.drink_pass_card_redeem(first_hash, empty_card, gen_random_uuid())->>'status' is distinct from 'no_drinks_left' then
     raise exception 'Expected clear refusal reasons for invalid inputs';
+  end if;
+  if not public.drink_pass_card_device_is_active(first_hash)
+     or public.drink_pass_card_device_is_active(repeat('c', 64))
+     or public.drink_pass_card_device_is_active(repeat('d', 64))
+     or exists (select 1 from drink_pass.redemptions r where r.request_id in (unknown_request_id, inactive_request_id))
+     or has_function_privilege('anon', 'public.drink_pass_card_device_is_active(text)', 'execute')
+     or not has_function_privilege('service_role', 'public.drink_pass_card_device_is_active(text)', 'execute') then
+    raise exception 'Only active devices should pass the preflight and unauthenticated attempts must not enter the ledger';
   end if;
   if public.drink_pass_card_lookup(first_hash, expired_card)->>'status' is distinct from 'card_expired'
      or public.drink_pass_card_redeem(first_hash, expired_card, gen_random_uuid())->>'status' is distinct from 'card_expired' then
