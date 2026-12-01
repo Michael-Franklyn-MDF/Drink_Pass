@@ -971,3 +971,168 @@ body:has(.dialog[open]) {
   align-self: center;
   margin-block: 0.5rem;
 }
+
+/* Admin overview dashboard */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.overview { --chart: #2f6fd6; --grid: #e5e5ea; display: grid; gap: 16px; margin-top: 8px; }
+
+.overview-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.overview-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.overview-tile,
+.overview-panel {
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.overview-tile h2,
+.overview-panel h2 { color: var(--muted); font-size: 13px; font-weight: 600; }
+
+.overview-value {
+  margin-top: 6px;
+  color: var(--ink);
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 1.15;
+}
+
+.overview-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.overview-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.overview-panel-note { margin-top: 2px; color: var(--muted); font-size: 13px; }
+.overview-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.overview-panel .admin-table-panel { margin-top: 12px; }
+.overview-empty { margin-top: 12px; color: var(--muted); font-size: 14px; }
+
+/* Drinks per hour: columns grow from one hairline baseline. */
+.hour-chart {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 160px;
+  margin-top: 16px;
+}
+
+.hour-column { display: grid; flex: 1; grid-template-rows: 1fr auto; min-width: 0; }
+
+.hour-bar-slot {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-bottom: 1px solid var(--grid);
+}
+
+.hour-bar {
+  position: relative;
+  width: min(24px, 70%);
+  min-height: 3px;
+  border-radius: 4px 4px 0 0;
+  background: var(--chart);
+}
+
+.hour-value {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+
+.hour-bar-slot:hover .hour-value { visibility: hidden; }
+
+/* Leave room above the tallest column for its label. */
+.hour-chart { padding-top: 20px; }
+
+.hour-label {
+  min-height: 18px;
+  padding-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-tooltip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  z-index: 1;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: white;
+  background: var(--ink);
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 120ms ease-out;
+}
+
+.hour-bar-slot:hover .chart-tooltip { opacity: 1; }
+
+/* Drinks by bartender: horizontal bars with the value at the tip. */
+.bar-list { display: grid; gap: 10px; margin-top: 16px; }
+
+.bar-list li {
+  display: grid;
+  grid-template-columns: minmax(80px, 30%) 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.bar-list-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-list-track { display: block; height: 16px; }
+
+.bar-list-bar {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  border-radius: 0 4px 4px 0;
+  background: var(--chart);
+}
+
+.bar-list-value { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+@media print {
+  .admin-overview .overview { display: none; }
+}
