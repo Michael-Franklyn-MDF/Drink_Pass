@@ -447,8 +447,8 @@ class _Bartender extends StatefulWidget {
 }
 
 class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
-  bool _scanning = false;
   bool _working = false;
+  String? _lastScanned;
   GuestCard? _card;
   ServedDrink? _served;
   CardFailure? _refusal;
@@ -581,7 +581,6 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     if (_working) return;
     setState(() {
       _working = true;
-      _scanning = false;
       _refusal = null;
       _retry = null;
     });
@@ -600,6 +599,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   Future<void> _scan(String qr) {
     final time = DateTime.now();
+    _lastScanned = qr;
     return _run(() async {
       final live = _live;
       if (live != null &&
@@ -685,7 +685,6 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _served = null;
     _refusal = null;
     _retry = null;
-    _scanning = false;
     _savedScan = false;
     _recovering = false;
   });
@@ -706,89 +705,93 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_scanning) {
-      final camera = widget.scannerBuilder ?? _camera;
-      return Scaffold(
-        backgroundColor: const Color(0xff1c1c1e),
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            camera(context, _scan),
-            IgnorePointer(
-              child: Center(
-                child: SvgPicture.asset('assets/scanner-guide.svg'),
-              ),
-            ),
-            SafeArea(
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: TextButton.icon(
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    backgroundColor: const Color(0xff1c1c1e),
-                  ),
-                  onPressed: _next,
-                  icon: const Icon(Icons.arrow_back),
-                  label: const Text('Back'),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
     if (_working)
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (_served != null || _refusal != null) return _result(context);
     if (_card case final card?) return _confirmScreen(card);
     if (_showQueue) return _queueScreen(context, _live!);
+    return _scannerScreen(context);
+  }
 
-    return _Page(
-      heading: 'Scan a card',
-      body: [
-        const Text('Place the QR code inside the frame.'),
-        if (_savedScan)
-          Semantics(
-            liveRegion: true,
-            child: const Text(
-              'Saved for sync. Wait for confirmation before serving.',
-            ),
+  // The camera is the home screen, so the bartender returns to it after
+  // every guest without an extra tap.
+  Widget _scannerScreen(BuildContext context) {
+    final live = _live;
+    return Scaffold(
+      backgroundColor: brandCharcoal,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _ScannerView(
+            builder: widget.scannerBuilder ?? _camera,
+            onScanned: _scan,
+            ignoreQr: _lastScanned,
           ),
-        if (_live case final live? when _pendingConfirmation)
-          _recoveryAction(live),
-        if (_live != null)
-          TextButton(
-            onPressed: () => setState(() => _showQueue = true),
-            child: Text('Scan queue (${_queue.scans.length})'),
-          ),
-        if (widget.backend is DemoBackend)
-          const Text('Demo mode. Drinks are simulated.'),
-        const SizedBox(height: 32),
-        AspectRatio(
-          aspectRatio: 345 / 383,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xff1c1c1e),
-              borderRadius: BorderRadius.circular(18),
-            ),
+          IgnorePointer(
             child: Center(child: SvgPicture.asset('assets/scanner-guide.svg')),
           ),
-        ),
-      ],
-      actions: [
-        FilledButton(
-          onPressed: () => setState(() {
-            _savedScan = false;
-            _scanning = true;
-          }),
-          child: const Text('Enable camera'),
-        ),
-        if (widget.backend is DemoBackend)
-          TextButton(
-            onPressed: () => _scan(DemoBackend.staffCard),
-            child: const Text('Use sample card'),
+          const Align(
+            alignment: Alignment.topCenter,
+            child: SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(24, 24, 24, 0),
+                child: _Header(color: Colors.white),
+              ),
+            ),
           ),
-      ],
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                color: launchBackground,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Scan a card',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 28,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text('Place the QR code inside the frame.'),
+                      if (_savedScan)
+                        Semantics(
+                          liveRegion: true,
+                          child: const Text(
+                            'Saved for sync. Wait for confirmation before serving.',
+                          ),
+                        ),
+                      if (live != null && _pendingConfirmation)
+                        _recoveryAction(live),
+                      if (widget.backend is DemoBackend)
+                        const Text('Demo mode. Drinks are simulated.'),
+                      if (live != null)
+                        TextButton(
+                          onPressed: () => setState(() => _showQueue = true),
+                          child: Text('Scan queue (${_queue.scans.length})'),
+                        ),
+                      if (widget.backend is DemoBackend)
+                        TextButton(
+                          onPressed: () => _scan(DemoBackend.staffCard),
+                          child: const Text('Use sample card'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1159,25 +1162,7 @@ class _Page extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              spacing: 12,
-              children: [
-                Flexible(
-                  child: Text(
-                    'Drink Pass',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-                  ),
-                ),
-                Flexible(
-                  child: Text(
-                    'Bartender',
-                    textAlign: TextAlign.end,
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
+            const _Header(),
             const SizedBox(height: 26),
             Expanded(
               child: ListView(
@@ -1201,4 +1186,68 @@ class _Page extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _Header extends StatelessWidget {
+  const _Header({this.color});
+
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => DefaultTextStyle.merge(
+    style: TextStyle(color: color),
+    child: const Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      spacing: 12,
+      children: [
+        Flexible(
+          child: Text(
+            'Drink Pass',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+          ),
+        ),
+        Flexible(
+          child: Text(
+            'Bartender',
+            textAlign: TextAlign.end,
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Hosts the camera and ignores the card that was just handled for a few
+/// seconds, so a card still under the camera after "Scan next" is not
+/// immediately looked up again.
+class _ScannerView extends StatefulWidget {
+  const _ScannerView({
+    required this.builder,
+    required this.onScanned,
+    this.ignoreQr,
+  });
+
+  final ScannerBuilder builder;
+  final ValueChanged<String> onScanned;
+  final String? ignoreQr;
+
+  static const ignoreFor = Duration(seconds: 3);
+
+  @override
+  State<_ScannerView> createState() => _ScannerViewState();
+}
+
+class _ScannerViewState extends State<_ScannerView> {
+  final _opened = Stopwatch()..start();
+
+  void _scanned(String qr) {
+    if (qr == widget.ignoreQr && _opened.elapsed < _ScannerView.ignoreFor) {
+      return;
+    }
+    widget.onScanned(qr);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _scanned);
 }
