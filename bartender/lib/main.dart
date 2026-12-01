@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'confirmation_store.dart';
+import 'glass_button.dart';
 import 'launch_gate.dart';
 import 'launch_palette.dart';
 import 'theme.dart';
@@ -844,14 +845,20 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                       if (live != null && _pendingConfirmation)
                         _recoveryAction(live),
                       if (live != null)
-                        TextButton(
-                          onPressed: () => setState(() => _showQueue = true),
-                          child: Text('Scan queue (${_queue.scans.length})'),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: GlassButton(
+                            onPressed: () => setState(() => _showQueue = true),
+                            child: Text('Scan queue (${_queue.scans.length})'),
+                          ),
                         ),
                       if (widget.backend is DemoBackend)
-                        TextButton(
-                          onPressed: () => _scan(DemoBackend.staffCard),
-                          child: const Text('Use sample card'),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: GlassButton(
+                            onPressed: () => _scan(DemoBackend.staffCard),
+                            child: const Text('Use sample card'),
+                          ),
                         ),
                     ],
                   ),
@@ -895,8 +902,11 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       const Text(
         'Resolve the previous confirmation before confirming another drink.',
       ),
-      TextButton(
+      const SizedBox(height: 8),
+      GlassButton(
         onPressed: () => _recover(live),
+        height: 44,
+        expand: false,
         child: const Text('Recover confirmation'),
       ),
     ],
@@ -937,17 +947,24 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                     )
                   else
                     Text(_queueResults[scan]?.refusal ?? 'Waiting for sync'),
+                  const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
+                    runSpacing: 8,
                     children: [
                       if (_queueResults[scan]?.card case final card?)
-                        TextButton(
+                        GlassButton(
+                          tone: GlassTone.prominent,
+                          height: 40,
+                          expand: false,
                           onPressed: _pendingConfirmation
                               ? null
                               : () => _showGuest(scan, card),
                           child: const Text('Verify guest'),
                         ),
-                      TextButton(
+                      GlassButton(
+                        height: 40,
+                        expand: false,
                         onPressed: () => _dismiss(live, scan),
                         child: const Text('Dismiss'),
                       ),
@@ -959,11 +976,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           ),
       ],
       actions: [
-        FilledButton(
+        GlassButton(
+          tone: GlassTone.prominent,
           onPressed: _syncing || _queue.scans.isEmpty ? null : _syncQueue,
           child: const Text('Sync now'),
         ),
-        TextButton(
+        const SizedBox(height: 10),
+        GlassButton(
           onPressed: () => setState(() => _showQueue = false),
           child: const Text('Back to scanner'),
         ),
@@ -1005,11 +1024,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white),
                   ),
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white),
-                    ),
+                  GlassButton(
+                    tone: GlassTone.onDark,
+                    height: 44,
+                    expand: false,
                     onPressed: _retryCamera,
                     child: const Text('Try again'),
                   ),
@@ -1135,22 +1153,14 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         ),
       ],
       actions: [
-        FilledButton(
-          style: FilledButton.styleFrom(
-            alignment: Alignment.center,
-            minimumSize: const Size.fromHeight(56),
-          ),
+        GlassButton(
+          tone: GlassTone.prominent,
+          height: 56,
           onPressed: exhausted || _pendingConfirmation ? null : _confirm,
-          child: Text(
-            'Confirm drink',
-            style: TextStyle(
-              fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily,
-            ),
-          ),
+          child: const Text('Confirm drink'),
         ),
-        const SizedBox(height: 4),
-        TextButton(
-          style: TextButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+        const SizedBox(height: 10),
+        GlassButton(
           onPressed: _next,
           child: Text(_showQueue ? 'Back to queue' : 'Scan another card'),
         ),
@@ -1255,11 +1265,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         ),
       ],
       actions: [
-        FilledButton(
-          style: FilledButton.styleFrom(
-            alignment: Alignment.center,
-            minimumSize: const Size.fromHeight(56),
-          ),
+        GlassButton(
+          tone: GlassTone.prominent,
+          height: 56,
           onPressed: recover ? () => _recover(live) : _retry ?? _acknowledge,
           child: Text(
             recover
@@ -1275,14 +1283,16 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                 : 'Scan next',
           ),
         ),
-        if (recover)
-          TextButton(
+        if (recover) ...[
+          const SizedBox(height: 10),
+          GlassButton(
             onPressed: () {
               _showQueue = false;
               _next();
             },
             child: const Text('Scan another card'),
           ),
+        ],
       ],
     );
   }
