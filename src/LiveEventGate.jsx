@@ -102,7 +102,7 @@ export default function LiveEventGate({ role, children }) {
       <div className="screen-content">
         {isAdmin && (
           <div className="admin-access-brand">
-            <img src="/assets/drinkpass-mark.svg" alt="" width="40" height="40" />
+            <img src="/assets/brand/mark-on-light.svg" alt="" width="40" height="40" />
             <span>Drink Pass Admin</span>
           </div>
         )}
