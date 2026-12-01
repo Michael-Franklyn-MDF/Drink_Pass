@@ -167,4 +167,40 @@ void main() {
       'legacy-request',
     );
   });
+
+  test('reachable follows whether the service answered', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final client = HttpClient();
+    addTearDown(() async {
+      client.close(force: true);
+      await server.close(force: true);
+    });
+    var up = true;
+    server.listen((request) async {
+      await utf8.decoder.bind(request).join();
+      if (!up) {
+        await (await request.response.detachSocket(
+          writeHeaders: false,
+        )).close();
+        return;
+      }
+      request.response
+        ..statusCode = 404
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'status': 'card_not_found'}));
+      await request.response.close();
+    });
+    final backend = LiveBackend(
+      Uri.parse('http://${server.address.host}:${server.port}/functions/v1/'),
+      'key',
+      client: client,
+    );
+
+    expect(backend.reachable.value, isNull);
+    await expectLater(backend.lookup('qr'), throwsA(isA<CardFailure>()));
+    expect(backend.reachable.value, isTrue);
+    up = false;
+    await expectLater(backend.lookup('qr'), throwsA(isA<CardFailure>()));
+    expect(backend.reachable.value, isFalse);
+  });
 }

@@ -11,6 +11,7 @@ void main() {
     'scanning opens confirmation and a successful drink stays visible',
     (tester) async {
       await tester.pumpWidget(DrinkPassApp(backend: DemoBackend()));
+      expect(find.text('Demo · drinks are simulated'), findsOneWidget);
       await tester.tap(find.text('Use sample card'));
       await tester.pumpAndSettle();
 
@@ -55,8 +56,6 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Enable camera'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Read card'));
     await tester.pumpAndSettle();
 
@@ -80,8 +79,6 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Enable camera'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Read card'));
     await tester.pumpAndSettle();
 
@@ -93,6 +90,40 @@ void main() {
     expect(find.text('Scan a card'), findsOneWidget);
   });
 
+  testWidgets(
+    'the camera reopens after a guest and ignores the same card briefly',
+    (tester) async {
+      final backend = _CountingBackend();
+      var nextQr = 'first';
+      await tester.pumpWidget(
+        DrinkPassApp(
+          backend: backend,
+          scannerBuilder: (_, scanned) => TextButton(
+            onPressed: () => scanned(nextQr),
+            child: const Text('Read card'),
+          ),
+        ),
+      );
+      expect(find.text('Read card'), findsOneWidget);
+      await tester.tap(find.text('Read card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Scan another card'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Read card'), findsOneWidget);
+      await tester.tap(find.text('Read card'));
+      await tester.pumpAndSettle();
+      expect(backend.lookups, ['first']);
+      expect(find.text('Scan a card'), findsOneWidget);
+
+      nextQr = 'second';
+      await tester.tap(find.text('Read card'));
+      await tester.pumpAndSettle();
+      expect(backend.lookups, ['first', 'second']);
+      expect(find.text('Verify guest'), findsOneWidget);
+    },
+  );
+
   testWidgets('an unavailable connection can be retried', (tester) async {
     final backend = DemoBackend()..online = false;
     await tester.pumpWidget(DrinkPassApp(backend: backend));
@@ -101,6 +132,11 @@ void main() {
 
     expect(find.text('No connection'), findsOneWidget);
     expect(find.text('Drink recorded'), findsNothing);
+    expect(find.text('Do not serve a drink.'), findsNothing);
+    expect(
+      find.text('Check your connection and try again before serving.'),
+      findsOneWidget,
+    );
 
     backend.online = true;
     await tester.tap(find.text('Try again'));
@@ -120,13 +156,12 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Enable camera'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Read manager card'));
     await tester.pumpAndSettle();
 
     expect(find.text('Gold · Manager'), findsOneWidget);
     expect(find.textContaining('drinks left'), findsNothing);
+    expect(find.text('No drink limit'), findsOneWidget);
   });
 
   testWidgets('an invalid card produces a refusal with no serve action', (
@@ -141,8 +176,6 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Enable camera'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Read unknown card'));
     await tester.pumpAndSettle();
 
@@ -169,8 +202,6 @@ void main() {
 
     Future<void> scan(String qr) async {
       nextQr = qr;
-      await tester.tap(find.text('Enable camera'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Read card'));
       await tester.pumpAndSettle();
     }
@@ -184,8 +215,9 @@ void main() {
     await scan('first');
     expect(backend.lookups, ['first']);
     expect(find.text('Scan queue (2)'), findsOneWidget);
+    expect(find.text('Offline · 2 waiting'), findsOneWidget);
 
-    await tester.tap(find.text('Scan queue (2)'));
+    await tester.tap(find.text('Offline · 2 waiting'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sync now'));
     await tester.pumpAndSettle();
@@ -203,6 +235,7 @@ void main() {
     expect(find.text('Alex Kamau · Ready to verify'), findsOneWidget);
     expect(find.text('This pass has expired'), findsOneWidget);
     expect(find.textContaining('Last successful sync:'), findsOneWidget);
+    expect(find.text('Online · 2 waiting'), findsOneWidget);
     expect(backend.confirmations, isEmpty);
 
     await tester.pump(const Duration(minutes: 5));
@@ -231,6 +264,7 @@ void main() {
     expect(afterRestart.lookups, ['first']);
     expect(afterRestart.confirmations, isEmpty);
     expect(find.text('Scan queue (1)'), findsOneWidget);
+    expect(find.text('Online · 1 waiting'), findsOneWidget);
   });
 
   testWidgets(
@@ -258,9 +292,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Enable camera'), findsOneWidget);
-      await tester.tap(find.text('Enable camera'));
-      await tester.pumpAndSettle();
+      expect(find.text('Scan a card'), findsOneWidget);
       await tester.tap(find.text('Read next card'));
       await tester.pumpAndSettle();
       expect(find.text('Scan queue (1)'), findsOneWidget);
@@ -274,12 +306,12 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Enable camera'), findsNothing);
+      expect(find.text('Scan a card'), findsNothing);
       await tester.tap(find.text('Acknowledge and scan next'));
       await tester.pumpAndSettle();
       expect(store.state.pending, isNull);
       expect(find.text('Scan queue (1)'), findsOneWidget);
-      expect(find.text('Enable camera'), findsOneWidget);
+      expect(find.text('Scan a card'), findsOneWidget);
     },
   );
 }
@@ -299,6 +331,7 @@ class _QueueBackend extends LiveBackend {
   @override
   Future<GuestCard> lookup(String qr) async {
     lookups.add(qr);
+    reachable.value = online;
     if (!online)
       throw const CardFailure('Connection interrupted', retryable: true);
     if (qr == 'expired') throw const CardFailure('This pass has expired');
@@ -310,6 +343,20 @@ class _QueueBackend extends LiveBackend {
     confirmations.add(qr);
     return (guest: 'Alex Kamau', staffId: null, time: DateTime.now());
   }
+}
+
+class _CountingBackend implements BartenderBackend {
+  final lookups = <String>[];
+
+  @override
+  Future<GuestCard> lookup(String qr) async {
+    lookups.add(qr);
+    return GuestCard('Alex Kamau', 'STF-042', 'Operations', 'Blue · Staff', 5);
+  }
+
+  @override
+  Future<ServedDrink> redeem(String qr) async =>
+      throw StateError('This test does not confirm a drink.');
 }
 
 class _StaffCardBackend implements BartenderBackend {
