@@ -3,13 +3,30 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:drink_pass_bartender/confirmation_store.dart';
 import 'package:drink_pass_bartender/main.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets(
-    'scanning opens confirmation and a successful drink stays visible',
+    'scanning opens confirmation and a successful drink shows a toast',
     (tester) async {
+      final haptics = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate') {
+            haptics.add(call.arguments as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
       await tester.pumpWidget(DrinkPassApp(backend: DemoBackend()));
       expect(find.text('Demo · drinks are simulated'), findsOneWidget);
       await tester.tap(find.text('Use sample card'));
@@ -28,16 +45,52 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
       await tester.pumpAndSettle();
 
+      // The app is back on the scanner with the toast on top.
+      expect(find.text('Scan a card'), findsOneWidget);
       expect(find.text('Drink recorded'), findsOneWidget);
       expect(find.text('Alex Kamau'), findsOneWidget);
-      expect(find.text('Staff ID STF-042'), findsOneWidget);
-      expect(find.textContaining('Scanned '), findsOneWidget);
+      expect(find.text('Staff ID STF-042 · 4 drinks left'), findsOneWidget);
+      expect(find.text('Scan next'), findsNothing);
+      expect(haptics, ['HapticFeedbackType.heavyImpact']);
 
-      await tester.tap(find.text('Scan next'));
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Drink recorded'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
-      expect(find.text('Scan a card'), findsOneWidget);
+      expect(find.text('Drink recorded'), findsNothing);
     },
   );
+
+  testWidgets('tapping the success toast dismisses it early', (tester) async {
+    await tester.pumpWidget(DrinkPassApp(backend: DemoBackend()));
+    await tester.tap(find.text('Use sample card'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Drink recorded'));
+    await tester.pumpAndSettle();
+    expect(find.text('Drink recorded'), findsNothing);
+    expect(find.text('Scan a card'), findsOneWidget);
+  });
+
+  testWidgets('a refused drink still uses the full screen', (tester) async {
+    await tester.pumpWidget(DrinkPassApp(backend: DemoBackend()));
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('Use sample card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+      await tester.pumpAndSettle();
+    }
+    expect(
+      find.text('Please wait five minutes between drinks'),
+      findsOneWidget,
+    );
+    expect(find.text('Do not serve a drink.'), findsOneWidget);
+    expect(find.text('Scan next'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan next'), findsOneWidget);
+  });
 
   testWidgets('confirmation stays reachable on a compact phone', (
     tester,
@@ -252,6 +305,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(backend.confirmations, ['first']);
     expect(find.text('Drink recorded'), findsOneWidget);
+    // This fake never saves the confirmation, so clearing it fails and the
+    // full result screen stays up for the bartender to acknowledge.
+    expect(find.text('Back to queue'), findsOneWidget);
   });
 
   testWidgets('launch syncs a previously saved scan', (tester) async {

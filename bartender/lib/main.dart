@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -482,6 +483,12 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   int _foregroundSession = 0;
   Timer? _syncTimer;
 
+  // A successful drink shows as a toast over the next screen.
+  ({ServedDrink served, int? drinksLeft})? _toast;
+  int _toastId = 0;
+  Timer? _toastTimer;
+  static const toastFor = Duration(seconds: 4);
+
   LiveBackend? get _live => switch (widget.backend) {
     final LiveBackend live => live,
     _ => null,
@@ -506,6 +513,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _live?.reachable.removeListener(_rebuild);
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
+    _toastTimer?.cancel();
     super.dispose();
   }
 
@@ -669,9 +677,24 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   Future<void> _confirm() => _run(() async {
     final live = _live;
+    final left = _card?.drinksLeft;
     try {
       final result = await widget.backend.redeem(_qr!);
-      if (mounted) setState(() => _served = result);
+      if (!mounted) return;
+      setState(() => _served = result);
+      // The drink is recorded, so clear the saved confirmation and go
+      // straight back to scanning. If that fails, the full result screen
+      // stays up and the bartender acknowledges it by hand.
+      if (live != null) {
+        try {
+          await live.acknowledgeConfirmation();
+        } on CardFailure {
+          return;
+        }
+        if (!mounted) return;
+      }
+      _showToast(result, left == null ? null : max(0, left - 1));
+      _next();
     } finally {
       if (live != null) await _refreshQueueAndConfirmation(live);
     }
@@ -712,6 +735,21 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     }
   }
 
+  void _showToast(ServedDrink served, int? drinksLeft) {
+    HapticFeedback.heavyImpact();
+    _toastTimer?.cancel();
+    _toastTimer = Timer(toastFor, _hideToast);
+    setState(() {
+      _toast = (served: served, drinksLeft: drinksLeft);
+      _toastId++;
+    });
+  }
+
+  void _hideToast() {
+    _toastTimer?.cancel();
+    if (mounted) setState(() => _toast = null);
+  }
+
   void _next() => setState(() {
     _qr = null;
     _card = null;
@@ -737,7 +775,44 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Stack(
+    children: [
+      _screen(context),
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              switchInCurve: Curves.easeOutBack,
+              switchOutCurve: Curves.easeIn,
+              transitionBuilder: (child, animation) => SlideTransition(
+                position: Tween(
+                  begin: const Offset(0, -1.3),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: FadeTransition(opacity: animation, child: child),
+              ),
+              child: switch (_toast) {
+                final toast? => _SuccessToast(
+                  key: ValueKey(_toastId),
+                  served: toast.served,
+                  drinksLeft: toast.drinksLeft,
+                  onDismiss: _hideToast,
+                ),
+                null => const SizedBox.shrink(),
+              },
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _screen(BuildContext context) {
     if (_working) {
       return Scaffold(
         body: Center(
@@ -1294,6 +1369,98 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _SuccessToast extends StatelessWidget {
+  const _SuccessToast({
+    super.key,
+    required this.served,
+    required this.drinksLeft,
+    required this.onDismiss,
+  });
+
+  final ServedDrink served;
+  final int? drinksLeft;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final details = [
+      if (served.staffId case final id?) 'Staff ID $id',
+      switch (drinksLeft) {
+        null => 'No drink limit',
+        0 => 'No drinks left',
+        1 => '1 drink left',
+        final left => '$left drinks left',
+      },
+    ].join(' · ');
+    return Semantics(
+      liveRegion: true,
+      button: true,
+      hint: 'Dismiss',
+      child: Material(
+        color: Palette.success,
+        elevation: 10,
+        shadowColor: Colors.black54,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          onTap: onDismiss,
+          borderRadius: BorderRadius.circular(20),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 18, 14),
+            child: Row(
+              spacing: 14,
+              children: [
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Icon(Icons.check, color: Palette.success, size: 28),
+                  ),
+                ),
+                Expanded(
+                  child: DefaultTextStyle.merge(
+                    style: const TextStyle(color: Colors.white, height: 1.25),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Drink recorded',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          served.guest,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          details,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: Color(0xd9ffffff),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

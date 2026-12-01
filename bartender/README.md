@@ -20,8 +20,8 @@ For a live install and first-scan verification, use the [event provisioning runb
 If a live scan cannot reach the service, keep scanning and check **Scan queue**
 for saved cards. The app retries on launch, on resume, and every five minutes
 while open. **Sync now** retries immediately. When a card is ready, select
-**Verify guest**, check who is present, tap **Confirm drink**, and wait for
-**Drink recorded** before serving. Dismiss scans for guests who have left.
+**Verify guest**, check who is present, tap **Confirm drink**, and wait for the green
+**Drink recorded** toast before serving. Dismiss scans for guests who have left.
 
 If a confirmation was interrupted, use **Recover confirmation** to check the
 original result. Check whether the drink was already handed over before serving
