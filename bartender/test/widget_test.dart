@@ -11,6 +11,7 @@ void main() {
     'scanning opens confirmation and a successful drink stays visible',
     (tester) async {
       await tester.pumpWidget(DrinkPassApp(backend: DemoBackend()));
+      expect(find.text('Demo · drinks are simulated'), findsOneWidget);
       await tester.tap(find.text('Use sample card'));
       await tester.pumpAndSettle();
 
@@ -208,8 +209,9 @@ void main() {
     await scan('first');
     expect(backend.lookups, ['first']);
     expect(find.text('Scan queue (2)'), findsOneWidget);
+    expect(find.text('Offline · 2 waiting'), findsOneWidget);
 
-    await tester.tap(find.text('Scan queue (2)'));
+    await tester.tap(find.text('Offline · 2 waiting'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sync now'));
     await tester.pumpAndSettle();
@@ -227,6 +229,7 @@ void main() {
     expect(find.text('Alex Kamau · Ready to verify'), findsOneWidget);
     expect(find.text('This pass has expired'), findsOneWidget);
     expect(find.textContaining('Last successful sync:'), findsOneWidget);
+    expect(find.text('Online · 2 waiting'), findsOneWidget);
     expect(backend.confirmations, isEmpty);
 
     await tester.pump(const Duration(minutes: 5));
@@ -255,6 +258,7 @@ void main() {
     expect(afterRestart.lookups, ['first']);
     expect(afterRestart.confirmations, isEmpty);
     expect(find.text('Scan queue (1)'), findsOneWidget);
+    expect(find.text('Online · 1 waiting'), findsOneWidget);
   });
 
   testWidgets(
@@ -321,6 +325,7 @@ class _QueueBackend extends LiveBackend {
   @override
   Future<GuestCard> lookup(String qr) async {
     lookups.add(qr);
+    reachable.value = online;
     if (!online)
       throw const CardFailure('Connection interrupted', retryable: true);
     if (qr == 'expired') throw const CardFailure('This pass has expired');

@@ -82,6 +82,9 @@ class LiveBackend implements BartenderBackend {
   final _random = Random.secure();
   bool _confirming = false;
 
+  /// Whether the last request reached the service: null until the first one.
+  final reachable = ValueNotifier<bool?>(null);
+
   String _requestId() {
     final bytes = List.generate(16, (_) => _random.nextInt(256));
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -118,8 +121,12 @@ class LiveBackend implements BartenderBackend {
         );
       }
       final data = jsonDecode(text);
-      if (data is Map<String, dynamic> && data['status'] is String) return data;
+      if (data is Map<String, dynamic> && data['status'] is String) {
+        reachable.value = true;
+        return data;
+      }
     } on Exception {
+      reachable.value = false;
       throw const CardFailure(
         'Connection interrupted. Try again.',
         retryable: true,
@@ -477,6 +484,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     if (_live case final live?) {
+      live.reachable.addListener(_rebuild);
       WidgetsBinding.instance.addObserver(this);
       _run(() async {
         await _refreshQueueAndConfirmation(live);
@@ -488,6 +496,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _live?.reachable.removeListener(_rebuild);
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
     super.dispose();
@@ -506,6 +515,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       _foregroundSession++;
       _syncTimer?.cancel();
     }
+  }
+
+  void _rebuild() {
+    if (mounted) setState(() {});
   }
 
   bool get _foreground {
@@ -730,12 +743,20 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           IgnorePointer(
             child: Center(child: SvgPicture.asset('assets/scanner-guide.svg')),
           ),
-          const Align(
+          Align(
             alignment: Alignment.topCenter,
             child: SafeArea(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(24, 24, 24, 0),
-                child: _Header(color: Colors.white),
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const _Header(color: Colors.white),
+                    const SizedBox(height: 12),
+                    _statusStrip(opensQueue: true),
+                  ],
+                ),
               ),
             ),
           ),
@@ -772,8 +793,6 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                         ),
                       if (live != null && _pendingConfirmation)
                         _recoveryAction(live),
-                      if (widget.backend is DemoBackend)
-                        const Text('Demo mode. Drinks are simulated.'),
                       if (live != null)
                         TextButton(
                           onPressed: () => setState(() => _showQueue = true),
@@ -792,6 +811,34 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _statusStrip({bool opensQueue = false}) {
+    final live = _live;
+    final waiting = _queue.scans.length;
+    final ({String label, Color dot}) status;
+    if (live == null) {
+      status = (
+        label: 'Demo · drinks are simulated',
+        dot: const Color(0xff8e8e93),
+      );
+    } else {
+      final suffix = waiting == 0 ? '' : ' · $waiting waiting';
+      status = _syncing
+          ? (label: 'Syncing…$suffix', dot: const Color(0xff007aff))
+          : _offline || live.reachable.value == false
+          ? (label: 'Offline$suffix', dot: const Color(0xffff9500))
+          : live.reachable.value == true
+          ? (label: 'Online$suffix', dot: const Color(0xff34c759))
+          : (label: 'Ready$suffix', dot: const Color(0xff8e8e93));
+    }
+    return _StatusStrip(
+      label: status.label,
+      dot: status.dot,
+      onTap: live != null && opensQueue
+          ? () => setState(() => _showQueue = true)
+          : null,
     );
   }
 
@@ -815,6 +862,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         '${localization.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
     final lastSync = _queue.lastSync;
     return _Page(
+      status: _statusStrip(),
       heading: 'Scan queue (${_queue.scans.length})',
       body: [
         Text(
@@ -914,6 +962,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     final exhausted = drinksLeft == 0;
 
     return _Page(
+      status: _statusStrip(),
       heading: 'Verify guest',
       body: [
         const Text(
@@ -1038,6 +1087,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         ? const Color(0xff075637)
         : const Color(0xff8b1d24);
     return _Page(
+      status: _statusStrip(),
       heading: 'Scan result',
       body: [
         Semantics(
@@ -1146,10 +1196,12 @@ class _GuestDetail extends StatelessWidget {
 
 class _Page extends StatelessWidget {
   const _Page({
+    required this.status,
     required this.heading,
     required this.body,
     required this.actions,
   });
+  final Widget status;
   final String heading;
   final List<Widget> body;
   final List<Widget> actions;
@@ -1163,7 +1215,9 @@ class _Page extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const _Header(),
-            const SizedBox(height: 26),
+            const SizedBox(height: 12),
+            status,
+            const SizedBox(height: 20),
             Expanded(
               child: ListView(
                 children: [
@@ -1250,4 +1304,49 @@ class _ScannerViewState extends State<_ScannerView> {
 
   @override
   Widget build(BuildContext context) => widget.builder(context, _scanned);
+}
+
+class _StatusStrip extends StatelessWidget {
+  const _StatusStrip({required this.label, required this.dot, this.onTap});
+
+  final String label;
+  final Color dot;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    button: onTap != null,
+    child: Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+                child: const SizedBox.square(dimension: 10),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: brandCharcoal,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (onTap != null)
+                const Icon(Icons.chevron_right, color: Color(0xff8e8e93)),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
