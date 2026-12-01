@@ -51,12 +51,12 @@ void main() {
       expect(find.text('Alex Kamau'), findsOneWidget);
       expect(find.text('Staff ID STF-042 · 4 drinks left'), findsOneWidget);
       expect(find.text('Scan next'), findsNothing);
-      // Light tap for Use sample card, firmer for Confirm drink, then the
-      // strong success buzz.
+      // Light tap for Use sample card, firmer for Confirm drink, then
+      // Apple's success pattern.
       expect(haptics, [
         'HapticFeedbackType.lightImpact',
         'HapticFeedbackType.mediumImpact',
-        'HapticFeedbackType.heavyImpact',
+        'HapticFeedbackType.successNotification',
       ]);
 
       await tester.pump(const Duration(seconds: 3));
@@ -64,6 +64,8 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(find.text('Drink recorded'), findsNothing);
+      // The status strip keeps the last drink after the toast goes.
+      expect(find.textContaining('Last served: Alex Kamau · '), findsOneWidget);
     },
   );
 
@@ -108,13 +110,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Do not serve a drink.'), findsOneWidget);
-    // Press taps, then two sharp buzzes for "do not serve".
-    await tester.pump(const Duration(milliseconds: 200));
+    // Press taps, then Apple's error pattern for "do not serve".
     expect(haptics.skip(3), [
       'HapticFeedbackType.lightImpact',
       'HapticFeedbackType.mediumImpact',
-      'HapticFeedbackType.heavyImpact',
-      'HapticFeedbackType.heavyImpact',
+      'HapticFeedbackType.errorNotification',
     ]);
     expect(find.text('Scan next'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));

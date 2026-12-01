@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'confirmation_store.dart';
-import 'glass_button.dart';
+import 'app_button.dart';
 import 'launch_gate.dart';
 import 'launch_palette.dart';
 import 'theme.dart';
@@ -476,7 +476,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   int _toastId = 0;
   Timer? _toastTimer;
   static const toastFor = Duration(seconds: 4);
-  Timer? _buzzTimer;
+  ({String guest, DateTime time})? _lastDrink;
 
   LiveBackend? get _live => switch (widget.backend) {
     final LiveBackend live => live,
@@ -503,7 +503,6 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
     _toastTimer?.cancel();
-    _buzzTimer?.cancel();
     super.dispose();
   }
 
@@ -619,7 +618,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       await action();
     } on CardFailure catch (failure) {
       if (!mounted) return;
-      if (!failure.retryable) _buzzDoNotServe();
+      // Apple's error haptic for "do not serve".
+      if (!failure.retryable) HapticFeedback.errorNotification();
       setState(() {
         _refusal = failure;
         _retry = failure.retryable ? () => _run(action, label: label) : null;
@@ -719,6 +719,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         await backend.acknowledgeConfirmation();
         if (!mounted) return;
         _pendingConfirmation = false;
+        if (_served case final served?) {
+          _lastDrink = (guest: served.guest, time: served.time);
+        }
         _next();
       });
     } else {
@@ -726,21 +729,12 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     }
   }
 
-  /// Two sharp buzzes, so "do not serve" can be felt without looking.
-  void _buzzDoNotServe() {
-    HapticFeedback.heavyImpact();
-    _buzzTimer?.cancel();
-    _buzzTimer = Timer(
-      const Duration(milliseconds: 180),
-      HapticFeedback.heavyImpact,
-    );
-  }
-
   void _showToast(ServedDrink served, int? drinksLeft) {
-    HapticFeedback.heavyImpact();
+    HapticFeedback.successNotification();
     _toastTimer?.cancel();
     _toastTimer = Timer(toastFor, _hideToast);
     setState(() {
+      _lastDrink = (guest: served.guest, time: served.time);
       _toast = (served: served, drinksLeft: drinksLeft);
       _toastId++;
     });
@@ -790,13 +784,17 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
               duration: const Duration(milliseconds: 280),
               switchInCurve: Curves.easeOutBack,
               switchOutCurve: Curves.easeIn,
-              transitionBuilder: (child, animation) => SlideTransition(
-                position: Tween(
-                  begin: const Offset(0, -1.3),
-                  end: Offset.zero,
-                ).animate(animation),
-                child: FadeTransition(opacity: animation, child: child),
-              ),
+              // With Reduce Motion on, the toast fades instead of sliding.
+              transitionBuilder: (child, animation) =>
+                  MediaQuery.disableAnimationsOf(context)
+                  ? FadeTransition(opacity: animation, child: child)
+                  : SlideTransition(
+                      position: Tween(
+                        begin: const Offset(0, -1.3),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: FadeTransition(opacity: animation, child: child),
+                    ),
               child: switch (_toast) {
                 final toast? => _SuccessToast(
                   key: ValueKey(_toastId),
@@ -925,7 +923,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                       if (live != null && _queue.scans.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: GlassButton(
+                          child: AppButton(
                             onPressed: () => setState(() => _showQueue = true),
                             child: Text('Scan queue (${_queue.scans.length})'),
                           ),
@@ -933,7 +931,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                       if (widget.backend is DemoBackend)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: GlassButton(
+                          child: AppButton(
                             onPressed: () => _scan(DemoBackend.staffCard),
                             child: const Text('Use sample card'),
                           ),
@@ -965,9 +963,17 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           ? (label: 'Online$suffix', dot: Palette.online)
           : (label: 'Ready$suffix', dot: Palette.subtle);
     }
+    final localizations = MaterialLocalizations.of(context);
     return _StatusStrip(
       label: status.label,
       dot: status.dot,
+      // Stays after the toast goes, so a missed toast can be checked.
+      detail: switch (_lastDrink) {
+        final last? =>
+          'Last served: ${last.guest} · '
+              '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(last.time))}',
+        null => null,
+      },
       onTap: live != null && opensQueue
           ? () => setState(() => _showQueue = true)
           : null,
@@ -981,7 +987,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         'Resolve the previous confirmation before confirming another drink.',
       ),
       const SizedBox(height: 8),
-      GlassButton(
+      AppButton(
         onPressed: () => _recover(live),
         height: 44,
         expand: false,
@@ -1031,17 +1037,16 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                     runSpacing: 8,
                     children: [
                       if (_queueResults[scan]?.card case final card?)
-                        GlassButton(
-                          tone: GlassTone.prominent,
-                          height: 40,
+                        AppButton(
+                          height: 44,
                           expand: false,
                           onPressed: _pendingConfirmation
                               ? null
                               : () => _showGuest(scan, card),
                           child: const Text('Verify guest'),
                         ),
-                      GlassButton(
-                        height: 40,
+                      AppButton(
+                        height: 44,
                         expand: false,
                         onPressed: () => _dismiss(live, scan),
                         child: const Text('Dismiss'),
@@ -1054,13 +1059,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           ),
       ],
       actions: [
-        GlassButton(
-          tone: GlassTone.prominent,
+        AppButton(
+          tone: AppButtonTone.filled,
           onPressed: _syncing || _queue.scans.isEmpty ? null : _syncQueue,
           child: const Text('Sync now'),
         ),
         const SizedBox(height: 10),
-        GlassButton(
+        AppButton(
           onPressed: () => setState(() => _showQueue = false),
           child: const Text('Back to scanner'),
         ),
@@ -1104,8 +1109,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.white),
                     ),
-                    GlassButton(
-                      tone: GlassTone.onDark,
+                    AppButton(
+                      tone: AppButtonTone.glass,
                       height: 44,
                       expand: false,
                       onPressed: _retryCamera,
@@ -1234,14 +1239,14 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         ),
       ],
       actions: [
-        GlassButton(
-          tone: GlassTone.prominent,
+        AppButton(
+          tone: AppButtonTone.filled,
           height: 56,
           onPressed: exhausted || _pendingConfirmation ? null : _confirm,
           child: const Text('Confirm drink'),
         ),
         const SizedBox(height: 10),
-        GlassButton(
+        AppButton(
           onPressed: _next,
           child: Text(_showQueue ? 'Back to queue' : 'Scan another card'),
         ),
@@ -1346,8 +1351,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         ),
       ],
       actions: [
-        GlassButton(
-          tone: GlassTone.prominent,
+        AppButton(
+          tone: AppButtonTone.filled,
           height: 56,
           onPressed: recover ? () => _recover(live) : _retry ?? _acknowledge,
           child: Text(
@@ -1366,7 +1371,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         ),
         if (recover) ...[
           const SizedBox(height: 10),
-          GlassButton(
+          AppButton(
             onPressed: () {
               _showQueue = false;
               _next();
@@ -1438,8 +1443,8 @@ class _CameraViewState extends State<_CameraView> with WidgetsBindingObserver {
                 return const SizedBox.shrink();
               }
               final on = state.torchState == TorchState.on;
-              return GlassButton(
-                tone: GlassTone.onDark,
+              return AppButton(
+                tone: AppButtonTone.glass,
                 height: 48,
                 expand: false,
                 onPressed: () => unawaited(_controller.toggleTorch()),
@@ -1625,41 +1630,50 @@ class _Page extends StatelessWidget {
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const _Header(),
-            const SizedBox(height: 12),
-            status,
-            const SizedBox(height: 20),
-            Expanded(
-              child: ListView(
-                children: [
-                  if (heading case final heading?) ...[
-                    Text(
-                      heading,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 34,
+  Widget build(BuildContext context) {
+    // At very large text sizes the header and status scroll with the page,
+    // so the action buttons always stay on screen.
+    final largeText = MediaQuery.textScalerOf(context).scale(10) > 15;
+    final top = [
+      const _Header(),
+      const SizedBox(height: 12),
+      status,
+      const SizedBox(height: 20),
+    ];
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!largeText) ...top,
+              Expanded(
+                child: ListView(
+                  children: [
+                    if (largeText) ...top,
+                    if (heading case final heading?) ...[
+                      Text(
+                        heading,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 34,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
+                      const SizedBox(height: 12),
+                    ],
+                    ...body,
                   ],
-                  ...body,
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            ...actions,
-          ],
+              const SizedBox(height: 12),
+              ...actions,
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _Header extends StatelessWidget {
@@ -1727,10 +1741,16 @@ class _ScannerViewState extends State<_ScannerView> {
 }
 
 class _StatusStrip extends StatelessWidget {
-  const _StatusStrip({required this.label, required this.dot, this.onTap});
+  const _StatusStrip({
+    required this.label,
+    required this.dot,
+    this.detail,
+    this.onTap,
+  });
 
   final String label;
   final Color dot;
+  final String? detail;
   final VoidCallback? onTap;
 
   @override
@@ -1749,27 +1769,43 @@ class _StatusStrip extends StatelessWidget {
           null => null,
         },
         borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Row(
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-                child: const SizedBox.square(dimension: 10),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    color: brandCharcoal,
-                    fontWeight: FontWeight.w600,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+                  child: const SizedBox.square(dimension: 10),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          color: brandCharcoal,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (detail case final detail?)
+                        Text(
+                          detail,
+                          style: const TextStyle(
+                            color: Palette.muted,
+                            fontSize: 13,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-              ),
-              if (onTap != null)
-                const Icon(Icons.chevron_right, color: Palette.subtle),
-            ],
+                if (onTap != null)
+                  const Icon(Icons.chevron_right, color: Palette.subtle),
+              ],
+            ),
           ),
         ),
       ),
