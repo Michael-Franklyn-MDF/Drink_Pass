@@ -26,6 +26,8 @@ Admin automatically issues a card when you import or add a guest to a physical-c
 
 Use one distinct label per active device at the event. Run the command without `--apply` first. Add `--apply` to create a private Flutter defines file and register its key hash in the event. Keep each file with its corresponding phone. The command can be retried with the same file even if the first run interrupted database registration.
 
+Without `psql`, add `--print-sql` to `register-device`, `replace-device` or `revoke-device`. The command still writes the credentials file, then prints the SQL (it contains only the key hash) to run in the Supabase SQL Editor. Running it again with the same file reuses the registration.
+
 ```sh
 node supabase/ops/provision.mjs register-device --event "$EVENT_ID" \
   --label 'Phone 1' --bartender 'Bartender name' --bar 'Bar 1' \

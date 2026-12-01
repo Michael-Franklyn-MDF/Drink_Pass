@@ -4,6 +4,8 @@ Staff drink voucher system: desktop Admin (Vite + React), Flutter bartender app
 ([bartender/](bartender/README.md)) and a Supabase backend
 ([provisioning runbook](supabase/ops/README.md)).
 
+Running a real event? Follow [LIVE-EVENT-SETUP.md](LIVE-EVENT-SETUP.md).
+
 ## Environments
 
 | File | Supabase project | Used by |
