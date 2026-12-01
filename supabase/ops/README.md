@@ -38,6 +38,7 @@ To revoke a lost phone, run `revoke-device --event "$EVENT_ID" --device "$DEVICE
 
 ## Verify on a disposable event before rollout
 
+- Run `npm run test:sql`. It applies every migration to a throwaway in-memory database and runs the SQL tests in `supabase/tests` without touching any Supabase project.
 - Deploy the migration before the matching Edge Functions. Run the two-connection SQL check using a disposable database, then run the web and Flutter suites.
 - Install the live build on a phone. Scan an issued card, confirm once, and compare the guest, bartender, timestamp and new allowance in desktop Admin. Check that a second phone or an incorrect event cannot create an extra accepted row during the cooldown or across events.
 - Use a separate test guest for recovery. Interrupt a confirmation after the server records it and before acknowledging it in the app. Relaunch, tap **Recover confirmation**, verify the timestamp and check Admin still shows one drink for that attempt. Acknowledge the result before starting a new scan.
