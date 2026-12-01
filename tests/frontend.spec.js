@@ -45,7 +45,7 @@ test("old guest links show physical-card instructions without loading live data"
   expect(rpcCalls).toEqual([]);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Sign in as Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Guest list" })).toHaveCount(0);
   await page.setViewportSize({ width: 393, height: 852 });
   await page.goto("/bartender");
@@ -237,13 +237,24 @@ test("live Admin exports separate counts and order logs for Staff and Managers",
   }));
   await page.goto("/?backend=1&role=admin&event=" + event.id);
   await expect(page.getByRole("row", { name: /Test Manager.*Manager/ })).toBeVisible();
-  await expect(page.getByText("Guests use physical cards. Bartenders use the Flutter app.")).toBeVisible();
+  const sidebar = page.getByRole("complementary");
+  await expect(sidebar.getByLabel("Event")).toHaveValue(event.id);
+  await expect(sidebar.getByText("27 Nov 2026", { exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(sidebar.getByLabel("Event")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  await expect(sidebar.getByLabel("Event")).toBeVisible();
   await expect(page.getByRole("button", { name: /copy invitation/i })).toHaveCount(0);
   await expect(page.getByRole("link")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Drinks", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stock", exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Orders" }).click();
+  await expect(page.getByText("3 drinks served")).toBeVisible();
   await expect(page.getByRole("region", { name: "Standard staff" }).getByText("2 drinks")).toBeVisible();
   await expect(page.getByRole("region", { name: "Managers" }).getByText("1 drink", { exact: true })).toBeVisible();
 

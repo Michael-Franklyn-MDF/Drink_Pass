@@ -72,8 +72,8 @@ export default function GuestCardDialog({ event, guest, close }) {
           <p>The previous QR will stop working.</p>
           <p className="screen-description">The guest’s balance and order history will be preserved.</p>
           <div className="admin-form-actions">
-            <button type="button" className="button button-primary" disabled={busy} onClick={() => save("replace")}>Replace QR</button>
             <button type="button" className="button button-secondary" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
+            <button type="button" className="button button-primary" disabled={busy} onClick={() => save("replace")}>Replace QR</button>
           </div>
         </>
       ) : (

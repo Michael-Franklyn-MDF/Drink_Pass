@@ -2,15 +2,15 @@ import { useState } from "react";
 import {
   addGuests, backendMode, formatTime, IDENTIFIER_TYPES, INITIAL_VOUCHERS, localDate, useEvent,
 } from "./eventStore.js";
-import { EventDialog, EventPicker } from "./AdminEventSetup.jsx";
+import { EventDialog, EventPicker, formatEventDate } from "./AdminEventSetup.jsx";
 import { cardReport, cardReportSheets, COUNT_COLUMNS, DETAIL_COLUMNS } from "./cardReport.js";
 import GuestCardDialog from "./GuestCardDialog.jsx";
-import StockDialog from "./StockDialog.jsx";
+import { useSession } from "./session.js";
 import { Dialog, ScreenTitle, TextField } from "./ui.jsx";
 
-const TABS = { guests: ["Guest list", "Guests"], stock: ["Drinks and stock", "Stock"], orders: ["Served drinks", "Orders"] };
-const ADMIN_NAV_TABS = Object.entries(TABS).map(([id, [, label]]) => ({ id, label }));
-const CARD_NAV_TABS = ADMIN_NAV_TABS.filter(({ id }) => id !== "stock");
+const TABS = { guests: ["Guest list", "Guests"], orders: ["Served drinks", "Orders"] };
+const NAV_TABS = Object.entries(TABS).map(([id, [, label]]) => ({ id, label }));
+const SIDEBAR_KEY = "drink-pass-admin-sidebar";
 const IMPORT_COLUMNS = ["Full name", "Identifier", "Department", "Guest type", "Identifier type", "Drink allowance"];
 const LEGACY_COLUMNS = { "guest type": "role", "drink allowance": "vouchers" };
 const ORDER_COLUMNS = ["Drink", "Guest", "Date", "Time", "Bartender"];
@@ -89,6 +89,37 @@ async function readGuests(file, defaultVouchers, cardEvent) {
   return profiles;
 }
 
+function readCollapsed() {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
+  } catch {
+    return false;
+  }
+}
+
+function saveCollapsed(collapsed) {
+  try {
+    localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "expanded");
+  } catch {
+    // The preference is a convenience; ignore storage failures.
+  }
+}
+
+function Icon({ path }) {
+  return (
+    <svg className="admin-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+}
+
+const ICONS = {
+  collapse: "M15 6l-6 6 6 6",
+  expand: "M9 6l6 6-6 6",
+  signOut: "M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11",
+};
+
 async function downloadWorkbook(data, name) {
   const { default: writeWorkbook } = await import("write-excel-file/browser");
   await writeWorkbook(data).toFile(name);
@@ -141,18 +172,19 @@ function AdminDialog({ panel, close, notify, defaultVouchers, cardEvent }) {
             <p className="screen-description">Upload a CSV or Excel file using a guest template. Existing guests are skipped.</p>
             <TextField label="Guest list file" name="guestFile" type="file"
               accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
-            <div className="admin-form-actions">
-              <a className="text-link" download="drink-pass-guest-template.csv"
+            <div className="admin-template-links">
+              <span>Download a template:</span>
+              <a className="button button-secondary button-small" aria-label="Download CSV template" download="drink-pass-guest-template.csv"
                 href={`data:text/csv;charset=utf-8,${encodeURIComponent(templateColumns.join(",") + "\r\n")}`}>
-                Download CSV template
+                CSV
               </a>
-              <button type="button" className="text-link" onClick={async () => {
+              <button type="button" className="button button-secondary button-small" aria-label="Download Excel template" onClick={async () => {
                 try {
                   await downloadWorkbook([templateColumns], "drink-pass-guest-template.xlsx");
                 } catch {
                   setError("Couldn’t download the Excel template.");
                 }
-              }}>Download Excel template</button>
+              }}>Excel</button>
             </div>
           </>
         ) : (
@@ -173,8 +205,8 @@ function AdminDialog({ panel, close, notify, defaultVouchers, cardEvent }) {
         )}
         {error && <p className="field-error" role="alert">{error}</p>}
         <div className="admin-form-actions">
-          <button className="button button-primary" disabled={saving}>{isImport ? "Import" : "Save"}</button>
           <button className="button button-secondary" type="button" onClick={close} disabled={saving}>Cancel</button>
+          <button className="button button-primary" disabled={saving}>{isImport ? "Import" : "Save"}</button>
         </div>
       </form>
     </Dialog>
@@ -185,6 +217,8 @@ export default function Admin() {
   const data = useEvent();
   const cardEvent = !backendMode || data.event?.usesCards === true;
   const canManageCards = backendMode && data.event?.usesCards === true;
+  const session = useSession();
+  const [collapsed, setCollapsed] = useState(readCollapsed);
   const [active, setActive] = useState("guests");
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState(null);
@@ -208,6 +242,13 @@ export default function Admin() {
   ]);
   const report = cardEvent ? cardReport(orders) : null;
 
+  function toggleSidebar() {
+    setCollapsed((value) => {
+      saveCollapsed(!value);
+      return !value;
+    });
+  }
+
   async function exportSpreadsheet() {
     setError("");
     try {
@@ -221,27 +262,47 @@ export default function Admin() {
 
   return (
     <>
-      <section className={`admin-screen admin-${active}`} aria-label="Admin workspace">
+      <section className={`admin-screen admin-${active}${collapsed ? " admin-collapsed" : ""}`} aria-label="Admin workspace">
         <aside className="admin-sidebar">
-          <div className="admin-brand"><strong>Drink Pass</strong><span>Admin workspace</span></div>
+          <div className="admin-sidebar-top">
+            <div className="admin-brand">
+              <img src="/assets/drinkpass-mark.svg" alt="" width="32" height="32" />
+              <span className="admin-brand-text"><strong>Drink Pass</strong><span>Admin workspace</span></span>
+            </div>
+            <button type="button" className="admin-sidebar-toggle" onClick={toggleSidebar} aria-expanded={!collapsed}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
+              <Icon path={collapsed ? ICONS.expand : ICONS.collapse} />
+            </button>
+          </div>
+          {data.event && !collapsed && (
+            <EventPicker event={data.event} events={data.events} onCreate={() => setPanel({ type: "event" })} />
+          )}
           <nav aria-label="Admin sections">
-            {(cardEvent ? CARD_NAV_TABS : ADMIN_NAV_TABS).map(({ id, label }) => (
+            {NAV_TABS.map(({ id, label }) => (
               <button key={id} type="button" aria-current={id === active ? "page" : undefined}
+                aria-label={label} title={collapsed ? label : undefined}
                 onClick={() => { setActive(id); setNotice(""); setError(""); }}>
                 <img src={`/assets/${id}.svg`} alt="" />
-                {label}
+                <span className="admin-nav-label">{label}</span>
               </button>
             ))}
           </nav>
+          {session && (
+            <div className="admin-account">
+              {!collapsed && <span className="admin-account-email" title={session.email}>{session.email || "Signed in"}</span>}
+              <button type="button" className="admin-sign-out" onClick={session.signOut}
+                aria-label="Sign out" title={collapsed ? "Sign out" : undefined}>
+                <Icon path={ICONS.signOut} />
+                <span className="admin-nav-label">Sign out</span>
+              </button>
+            </div>
+          )}
         </aside>
         <div className="admin-workspace">
           <header className="admin-workspace-bar">{data.event?.name ?? "Drink Pass"} / <strong>{TABS[active][0]}</strong>
             {!backendMode && <span> · Demo mode</span>}
           </header>
           <div className="admin-content">
-            {data.event && (
-              <EventPicker event={data.event} events={data.events} onCreate={() => setPanel({ type: "event" })} />
-            )}
             <div className="admin-page-header">
               <ScreenTitle>{TABS[active][0]}</ScreenTitle>
               <div className="admin-page-actions">
@@ -250,9 +311,6 @@ export default function Admin() {
                     <button className="button button-secondary" onClick={() => setPanel({ type: "import" })}>Import</button>
                     <button className="button button-primary" onClick={() => setPanel({ type: "add-guest" })}>Add guest</button>
                   </>
-                )}
-                {active === "stock" && (
-                  <button className="button button-primary" onClick={() => setPanel({ type: "add-stock" })}>Add drink</button>
                 )}
                 {active === "orders" && (
                   <>
@@ -265,10 +323,13 @@ export default function Admin() {
             {active === "guests" && (
               <>
                 <div className="admin-search">
-                  <input className="text-field" type="search" aria-label="Search guests" placeholder="Search guests"
+                  <input className="text-field" type="search" aria-label="Search guests" placeholder="Search by name, Staff ID or department"
                     value={query} onChange={(event) => setQuery(event.target.value)} />
+                  <p className="admin-result-count" aria-live="polite">
+                    {search ? `Showing ${guests.length} of ${data.guests.length}` : `${data.guests.length} ${data.guests.length === 1 ? "guest" : "guests"}`}
+                  </p>
                 </div>
-                <div className="admin-table-panel">
+                {guests.length > 0 && <div className="admin-table-panel">
                   <table className="admin-table" aria-label="Guests">
                     <thead>
                       <tr>
@@ -285,41 +346,41 @@ export default function Admin() {
                         <td>{guest.role === "manager" ? "Manager" : "Staff"}</td>
                         <td>{guest.role === "manager" ? "Uncapped" : `${guest.remaining} left`}</td>
                         {canManageCards && <td>
-                          <button type="button" className="text-link guest-card-link" aria-label={`Manage QR for ${guest.fullName}`}
+                          <button type="button" className="button button-secondary button-small guest-card-link" aria-label={`Manage QR for ${guest.fullName}`}
                             onClick={() => setPanel({ type: "guest-card", guest })}>Manage QR</button>
                         </td>}
                       </tr>
                     ))}</tbody>
                   </table>
-                </div>
-                {!guests.length && <p className="screen-description">No guests match your search.</p>}
+                </div>}
+                {!data.guests.length && (
+                  <p className="admin-empty">No guests yet. Import a guest list or add a guest.</p>
+                )}
+                {data.guests.length > 0 && !guests.length && (
+                  <p className="admin-empty">No guests match “{query.trim()}”.</p>
+                )}
               </>
-            )}
-            {active === "stock" && (
-              <ul className="admin-list">
-                {data.drinks.map((drink) => (
-                  <li key={drink.id}>
-                    <button onClick={() => setPanel({ type: "edit-stock", drink })}>
-                      {drink.name} · {drink.stock} {drink.stock === 1 ? "bottle" : "bottles"}
-                    </button>
-                  </li>
-                ))}
-                {!data.drinks.length && <li>Add a drink to set its starting stock.</li>}
-              </ul>
             )}
             {active === "orders" && (
               <>
                 <div className="admin-filters">
-                  <select aria-label="Filter by date" value={date} onChange={(event) => setDate(event.target.value)}>
-                    <option value="today">Date: Today</option>
-                    <option value="all">Date: All</option>
-                    {dates.filter((item) => item !== today).map((item) => <option key={item} value={item}>{item}</option>)}
-                  </select>
-                  <select aria-label="Filter by bartender" value={bartender} onChange={(event) => setBartender(event.target.value)}>
-                    <option value="all">Bartender: All</option>
-                    {bartenders.map((name) => <option key={name} value={name}>{name}</option>)}
-                  </select>
+                  <label className="admin-filter">
+                    <span>Date</span>
+                    <select aria-label="Filter by date" value={date} onChange={(event) => setDate(event.target.value)}>
+                      <option value="today">Today</option>
+                      <option value="all">All dates</option>
+                      {dates.filter((item) => item !== today).map((item) => <option key={item} value={item}>{formatEventDate(item)}</option>)}
+                    </select>
+                  </label>
+                  <label className="admin-filter">
+                    <span>Bartender</span>
+                    <select aria-label="Filter by bartender" value={bartender} onChange={(event) => setBartender(event.target.value)}>
+                      <option value="all">All bartenders</option>
+                      {bartenders.map((name) => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                  </label>
                 </div>
+                <p className="admin-total"><strong>{orders.length}</strong> {orders.length === 1 ? "drink" : "drinks"} served</p>
                 {report ? report.map(({ role, title, total, detailRows }) => (
                   <section className="card-orders" key={role} aria-label={title}>
                     <h2>{title}</h2>
@@ -366,11 +427,10 @@ export default function Admin() {
       {panel?.type === "guest-card" && canManageCards && (
         <GuestCardDialog event={data.event.id} guest={panel.guest} close={() => setPanel(null)} />
       )}
-      {panel && !["event", "guest-card"].includes(panel.type) && (panel.type === "edit-stock" || panel.type === "add-stock"
-        ? <StockDialog action={panel.drink ? "update" : "add"} drink={panel.drink}
-            notify={setNotice} close={() => setPanel(null)} />
-        : <AdminDialog panel={panel} notify={setNotice} close={() => setPanel(null)}
-            defaultVouchers={data.event?.defaultVouchers ?? INITIAL_VOUCHERS} cardEvent={cardEvent} />)}
+      {(panel?.type === "import" || panel?.type === "add-guest") && (
+        <AdminDialog panel={panel} notify={setNotice} close={() => setPanel(null)}
+          defaultVouchers={data.event?.defaultVouchers ?? INITIAL_VOUCHERS} cardEvent={cardEvent} />
+      )}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { clearEvent, refreshEvent } from "./lib/liveEventStore.js";
 import { supabase } from "./lib/supabaseClient.js";
+import { SessionContext } from "./session.js";
 import { Screen, ScreenTitle, TextField } from "./ui.jsx";
 
 export default function LiveEventGate({ role, children }) {
@@ -8,6 +9,8 @@ export default function LiveEventGate({ role, children }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [email, setEmail] = useState("");
+  const isAdmin = role === "Admin";
 
   useEffect(() => {
     if (!supabase) return;
@@ -34,6 +37,7 @@ export default function LiveEventGate({ role, children }) {
         setAccess("sign-in");
         return;
       }
+      setEmail(data.session.user?.email ?? "");
       await refresh(true);
       if (active) poll();
     }
@@ -84,18 +88,25 @@ export default function LiveEventGate({ role, children }) {
 
   if (access === "ready") {
     return (
-      <>
+      <SessionContext.Provider value={{ email, signOut }}>
         {children}
-        {error && <p className="field-error" role="alert">Couldn’t refresh Drink Pass. Retrying…</p>}
-        <button className="text-link live-sign-out" type="button" onClick={signOut}>Sign out</button>
-      </>
+        {error && <p className="field-error live-refresh-error" role="alert">Couldn’t refresh Drink Pass. Retrying…</p>}
+        {!isAdmin && <button className="text-link live-sign-out" type="button" onClick={signOut}>Sign out</button>}
+      </SessionContext.Provider>
     );
   }
 
+  const title = access === "sign-in" ? (isAdmin ? "Sign in" : `Sign in as ${role}`) : "Connect to Drink Pass";
   return (
-    <Screen role={role} className={role === "Admin" ? "admin-access" : ""}>
+    <Screen role={role} className={isAdmin ? "admin-access" : ""}>
       <div className="screen-content">
-        <ScreenTitle>{access === "sign-in" ? `Sign in as ${role}` : "Connect to Drink Pass"}</ScreenTitle>
+        {isAdmin && (
+          <div className="admin-access-brand">
+            <img src="/assets/drinkpass-mark.svg" alt="" width="40" height="40" />
+            <span>Drink Pass Admin</span>
+          </div>
+        )}
+        <ScreenTitle>{title}</ScreenTitle>
         {!supabase && <p className="field-error" role="alert">The Supabase project URL and publishable key are required.</p>}
         {supabase && access === "sign-in" && (
           <form className="admin-form" onSubmit={signIn}>

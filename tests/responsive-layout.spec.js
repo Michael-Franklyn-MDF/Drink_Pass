@@ -24,7 +24,7 @@ test("Admin opens a desktop workspace and disables the narrow layout", async ({ 
   await expect(page.getByLabel("Email")).toHaveCount(0);
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(page.getByRole("heading", { name: "Sign in as Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await page.goto("/?role=admin&demo=1");
   const workspace = page.getByRole("region", { name: "Admin workspace" });
   await expect(workspace.getByRole("navigation", { name: "Admin sections" })).toBeVisible();
