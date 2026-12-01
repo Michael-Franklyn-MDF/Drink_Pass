@@ -143,13 +143,13 @@ class _LaunchGateState extends State<LaunchGate>
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-        systemNavigationBarColor: launchBackground,
-        systemNavigationBarIconBrightness: Brightness.dark,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+        systemNavigationBarColor: splashBackground,
+        systemNavigationBarIconBrightness: Brightness.light,
       ),
       child: ColoredBox(
-        color: launchBackground,
+        color: splashBackground,
         child: Center(
           child: FittedBox(
             fit: BoxFit.scaleDown,

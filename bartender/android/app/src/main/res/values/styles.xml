@@ -9,6 +9,10 @@
     </style>
     <style name="LaunchTheme" parent="DrinkPassWindow">
         <item name="android:windowBackground">@drawable/drinkpass_launch_background</item>
+        <item name="android:statusBarColor">@color/drinkpass_splash_background</item>
+        <item name="android:navigationBarColor">@color/drinkpass_splash_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
     <style name="NormalTheme" parent="DrinkPassWindow">
         <item name="android:windowBackground">@color/drinkpass_launch_background</item>
