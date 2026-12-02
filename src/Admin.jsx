@@ -3,6 +3,7 @@ import {
   addGuests, backendMode, formatTime, IDENTIFIER_TYPES, INITIAL_VOUCHERS, localDate, useEvent,
 } from "./eventStore.js";
 import { EventDialog, EventPicker, formatEventDate } from "./AdminEventSetup.jsx";
+import { readCollapsed, saveCollapsed } from "./adminSidebar.js";
 import { cardReport, cardReportSheets, COUNT_COLUMNS, DETAIL_COLUMNS } from "./cardReport.js";
 import BulkCardDialog from "./BulkCardDialog.jsx";
 import GuestCardDialog from "./GuestCardDialog.jsx";
@@ -12,7 +13,6 @@ import { Dialog, ScreenTitle, TextField } from "./ui.jsx";
 
 const TABS = { overview: ["Overview", "Overview"], guests: ["Guest list", "Guests"], orders: ["Served drinks", "Orders"] };
 const NAV_TABS = Object.entries(TABS).map(([id, [, label]]) => ({ id, label }));
-const SIDEBAR_KEY = "drink-pass-admin-sidebar";
 const IMPORT_COLUMNS = ["Full name", "Identifier", "Department", "Guest type", "Identifier type", "Drink allowance"];
 const LEGACY_COLUMNS = { "guest type": "role", "drink allowance": "vouchers" };
 const ORDER_COLUMNS = ["Drink", "Guest", "Date", "Time", "Bartender"];
@@ -89,22 +89,6 @@ async function readGuests(file, defaultVouchers, cardEvent) {
   }
   if (!profiles.length) throw new Error("The file contains no guests.");
   return profiles;
-}
-
-function readCollapsed() {
-  try {
-    return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
-  } catch {
-    return false;
-  }
-}
-
-function saveCollapsed(collapsed) {
-  try {
-    localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "expanded");
-  } catch {
-    // The preference is a convenience; ignore storage failures.
-  }
 }
 
 function Icon({ path }) {

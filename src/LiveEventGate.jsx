@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { clearEvent, refreshEvent } from "./lib/liveEventStore.js";
+import AdminSkeleton from "./AdminSkeleton.jsx";
 import { supabase } from "./lib/supabaseClient.js";
 import { SessionContext } from "./session.js";
 import { Screen, ScreenTitle, TextField } from "./ui.jsx";
@@ -94,6 +95,10 @@ export default function LiveEventGate({ role, children }) {
         {!isAdmin && <button className="text-link live-sign-out" type="button" onClick={signOut}>Sign out</button>}
       </SessionContext.Provider>
     );
+  }
+
+  if (isAdmin && supabase && access === "checking") {
+    return <AdminSkeleton key={retry} onRetry={() => setRetry((value) => value + 1)} />;
   }
 
   const title = access === "sign-in" ? (isAdmin ? "Sign in" : `Sign in as ${role}`) : "Connect to Drink Pass";
