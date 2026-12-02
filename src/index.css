@@ -463,7 +463,8 @@ body:has(.dialog[open]) {
   gap: 6px;
 }
 
-.admin-sidebar nav button {
+.admin-sidebar nav button,
+.admin-sidebar nav .skeleton-nav {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -518,6 +519,7 @@ body:has(.dialog[open]) {
 .admin-collapsed .admin-brand { padding-left: 0; }
 
 .admin-collapsed .admin-sidebar nav button,
+.admin-collapsed .admin-sidebar nav .skeleton-nav,
 .admin-collapsed .admin-sign-out {
   justify-content: center;
   padding-inline: 0;
@@ -1135,3 +1137,34 @@ body:has(.dialog[open]) {
 @media print {
   .admin-overview .overview { display: none; }
 }
+
+/* Admin loading skeleton: Admin's own layout with soft placeholders. */
+.admin-skeleton-hidden { visibility: hidden; }
+.admin-skeleton .skeleton-nav { color: #e5e5ea; opacity: .55; }
+.skeleton-block,
+.skeleton-text {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #e8e8ed 0%, #f2f2f6 50%, #e8e8ed 100%) 0 0 / 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.skeleton-block { display: block; }
+/* Sample text sets the size; the text itself stays invisible. */
+.skeleton-text { color: transparent; user-select: none; }
+.skeleton-block.skeleton-dark,
+.skeleton-text.skeleton-dark { background: linear-gradient(90deg, #262629 0%, #303034 50%, #262629 100%) 0 0 / 200% 100%; }
+.skeleton-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.skeleton-slow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font-weight: 600;
+}
+@keyframes skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton-block, .skeleton-text { animation: none; } }

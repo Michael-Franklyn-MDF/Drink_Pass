@@ -516,3 +516,43 @@ test("live Admin opens on an overview that keeps up with new drinks", async ({ p
   await page.getByRole("button", { name: "See all" }).click();
   await expect(page.getByRole("heading", { name: "Served drinks" })).toBeVisible();
 });
+
+test("live Admin shows its layout while loading and offers a retry when slow", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const event = {
+    id: "10000000-1000-4000-8000-000000000001",
+    name: "Card event", date: "2026-11-27", usesCards: true, defaultVouchers: 5,
+  };
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem("drink-pass-auth-admin", JSON.stringify({
+      access_token: "local-test-token", refresh_token: "local-test-refresh",
+      expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "test-admin" },
+    }));
+  });
+  let requests = 0;
+  let answer = false;
+  await page.route("**/rest/v1/rpc/drink_pass_state", async (route) => {
+    requests += 1;
+    if (!answer) return; // Leave the request hanging, like a slow network.
+    await route.fulfill({ json: { event, events: [event], guests: [], drinks: [], orders: [] } });
+  });
+  await page.goto("/admin?event=" + event.id);
+
+  const skeleton = page.locator(".admin-skeleton");
+  await expect(skeleton).toBeAttached();
+  await expect(page.getByRole("heading", { name: "Connect to Drink Pass" })).toHaveCount(0);
+  await page.clock.runFor(300);
+  await expect(skeleton).toBeVisible();
+  await expect(skeleton.locator(".admin-sidebar img[alt='Drink Pass']").first()).toBeAttached();
+  await expect(page.getByText("Still connecting to Drink Pass…")).toHaveCount(0);
+
+  await page.clock.runFor(8_000);
+  await expect(page.getByText("Still connecting to Drink Pass…")).toBeVisible();
+  const before = requests;
+  answer = true;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => requests).toBeGreaterThan(before);
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  await expect(skeleton).toHaveCount(0);
+});

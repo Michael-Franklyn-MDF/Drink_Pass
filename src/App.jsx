@@ -1,5 +1,6 @@
 import { lazy, Suspense, useSyncExternalStore } from "react";
 import { backendMode } from "./eventStore.js";
+import AdminSkeleton from "./AdminSkeleton.jsx";
 import { getAppRole, Screen, ScreenTitle, Shell } from "./ui.jsx";
 
 const LiveEventGate = lazy(() => import("./LiveEventGate.jsx"));
@@ -44,7 +45,9 @@ export default function App() {
 
   return (
     <Shell role={role}>
-      <Suspense fallback={<p className="loading" role="status">Loading Drink Pass…</p>}>
+      <Suspense fallback={mode === "admin" && desktopViewport.matches
+        ? <AdminSkeleton />
+        : <p className="loading" role="status">Loading Drink Pass…</p>}>
         {mode === "admin" ? <DesktopAdmin>{operator}</DesktopAdmin> : operator}
       </Suspense>
     </Shell>
