@@ -502,6 +502,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   int _toastId = 0;
   Timer? _toastTimer;
   static const toastFor = Duration(seconds: 4);
+  // The app only learns the network is back by trying a request, so retry
+  // saved scans often. With nothing saved, a tick makes no request.
+  static const syncEvery = Duration(seconds: 30);
   ({String guest, DateTime time})? _lastDrink;
 
   // Time the bartender spends on the Verify guest screen.
@@ -573,10 +576,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   void _startSyncTimer() {
     _syncTimer?.cancel();
-    _syncTimer = Timer.periodic(
-      const Duration(minutes: 5),
-      (_) => _syncQueue(),
-    );
+    _syncTimer = Timer.periodic(syncEvery, (_) => _syncQueue());
   }
 
   Future<void> _syncQueue() async {

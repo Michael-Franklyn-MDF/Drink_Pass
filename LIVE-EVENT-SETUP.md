@@ -181,7 +181,7 @@ The event phones are registered to the **real** event. They can look up its card
 - [ ] **Network:** every phone shows **Online** at its bar position.
 - [ ] **Offline queue:**
   1. Turn off Wi-Fi and data, then scan a card. The strip shows **Offline · 1 waiting**.
-  2. Turn the network back on and leave the app open without tapping anything. Within 5 minutes it should retry by itself, and the strip should show **Online · 1 waiting**.
+  2. Turn the network back on and leave the app open without tapping anything. Within 30 seconds it should retry by itself, and the strip should show **Online · 1 waiting**.
   3. Tap the strip: the guest shows as "Ready to verify". Tap **Dismiss**. Don't confirm.
 
 **On the rehearsal phones (confirms test drinks):**

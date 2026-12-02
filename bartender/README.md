@@ -18,7 +18,7 @@ An unrelated QR should show the refusal screen.
 For a live install and first-scan verification, use the [event provisioning runbook](../supabase/ops/README.md).
 
 If a live scan cannot reach the service, keep scanning and check **Scan queue**
-for saved cards. The app retries on launch, on resume, and every five minutes
+for saved cards. The app retries on launch, on resume, and every 30 seconds
 while open. **Sync now** retries immediately. When a card is ready, select
 **Verify guest**, check who is present, tap **Confirm drink**, and wait for the green
 **Drink recorded** toast before serving. Dismiss scans for guests who have left.
