@@ -322,7 +322,7 @@ void main() {
     expect(find.text('Online · 2 waiting'), findsOneWidget);
     expect(backend.confirmations, isEmpty);
 
-    await tester.pump(const Duration(minutes: 5));
+    await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
     expect(backend.lookups.skip(4), ['first', 'expired']);
     expect(backend.confirmations, isEmpty);
@@ -339,6 +339,45 @@ void main() {
     // This fake never saves the confirmation, so clearing it fails and the
     // full result screen stays up for the bartender to acknowledge.
     expect(find.text('Back to queue'), findsOneWidget);
+  });
+
+  testWidgets('a saved scan syncs within 30 seconds of the network returning', (
+    tester,
+  ) async {
+    final backend = _QueueBackend(_MemoryStore(null));
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: backend,
+        scannerBuilder: (_, scanned) => TextButton(
+          onPressed: () => scanned('first'),
+          child: const Text('Read card'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Read card'));
+    await tester.pumpAndSettle();
+    expect(find.text('Offline · 1 waiting'), findsOneWidget);
+
+    expect(backend.lookups, ['first']);
+
+    backend.online = true;
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
+    expect(backend.lookups, ['first', 'first']);
+    expect(find.text('Online · 1 waiting'), findsOneWidget);
+    expect(backend.confirmations, isEmpty);
+  });
+
+  testWidgets('an empty queue makes no requests on the retry timer', (
+    tester,
+  ) async {
+    final backend = _QueueBackend(_MemoryStore(null))..online = true;
+    await tester.pumpWidget(DrinkPassApp(backend: backend));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpAndSettle();
+    expect(backend.lookups, isEmpty);
   });
 
   testWidgets('launch syncs a previously saved scan', (tester) async {
