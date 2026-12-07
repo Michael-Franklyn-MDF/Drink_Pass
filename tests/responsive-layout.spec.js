@@ -10,9 +10,10 @@ test("all screen headers stay near the top across phone heights without a home i
 
     for (const height of [667, 852, 932]) {
       await page.setViewportSize({ width: 393, height });
-      const top = await topBar.evaluate((element) => element.getBoundingClientRect().top);
-      expect(top).toBeGreaterThanOrEqual(24);
-      expect(top).toBeLessThanOrEqual(44);
+      // Layout can lag the resize under load, so retry until it settles.
+      const headerTop = () => topBar.evaluate((element) => element.getBoundingClientRect().top);
+      await expect.poll(headerTop, { message: `${role} header at ${height}px` }).toBeGreaterThanOrEqual(24);
+      await expect.poll(headerTop, { message: `${role} header at ${height}px` }).toBeLessThanOrEqual(44);
     }
   }
 });
