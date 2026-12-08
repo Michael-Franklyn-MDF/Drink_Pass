@@ -82,6 +82,44 @@ void main() {
     expect(find.text('Scan a card'), findsOneWidget);
   });
 
+  testWidgets('on a Dynamic Island iPhone the toast grows from the island', (
+    tester,
+  ) async {
+    tester.view.padding = const FakeViewPadding(top: 59 * 3);
+    tester.view.viewPadding = const FakeViewPadding(top: 59 * 3);
+    tester.view.devicePixelRatio = 3;
+    tester.view.physicalSize = const Size(402 * 3, 874 * 3);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(DrinkPassApp(backend: DemoBackend()));
+    await tester.tap(find.text('Use sample card'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+    // Confirming is async, so wait for the toast's first frame.
+    for (
+      var i = 0;
+      i < 100 && find.text('Drink recorded').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+
+    // It starts as an island-sized pill at the island's place.
+    final toast = find.ancestor(
+      of: find.text('Drink recorded'),
+      matching: find.byType(ClipRRect),
+    );
+    final start = tester.getTopLeft(toast.first);
+    expect(start.dy, lessThan(20));
+
+    await tester.pumpAndSettle();
+    expect(find.text('Drink recorded'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Drink recorded')).dy, greaterThan(59));
+
+    await tester.tap(find.text('Drink recorded'));
+    await tester.pumpAndSettle();
+    expect(find.text('Drink recorded'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('a refused drink still uses the full screen', (tester) async {
     final haptics = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
