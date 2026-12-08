@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show lerpDouble;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -490,6 +491,11 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   final _queueResults = <QueuedScan, ({GuestCard? card, String? refusal})>{};
   bool _showQueue = false;
   bool _savedScan = false;
+  bool _alreadySaved = false;
+  // The camera reads a card many times a second. A saved card that stays in
+  // view is ignored until it has been out of view for [holdFor].
+  ({String qr, DateTime seen})? _heldCard;
+  static const holdFor = Duration(seconds: 3);
   bool _offline = false;
   bool _syncing = false;
   String? _syncError;
@@ -673,8 +679,30 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _scan(String qr) {
+  Future<void> _scan(String qr) async {
     final time = DateTime.now();
+    // A card already waiting to sync needs no storage or network work, so
+    // answer it here without the spinner. The spinner replaces the scanner,
+    // which restarts the camera and made a held card flicker.
+    if (_live != null && _queue.scans.any((scan) => scan.qr == qr)) {
+      final held = _heldCard;
+      _heldCard = (qr: qr, seen: time);
+      if (held != null &&
+          held.qr == qr &&
+          time.difference(held.seen) < holdFor) {
+        return;
+      }
+      HapticFeedback.heavyImpact();
+      _track('scan_already_saved', {'queue_size': _queue.scans.length});
+      setState(() {
+        _lastScanned = qr;
+        _savedScan = true;
+        _alreadySaved = true;
+        _refusal = null;
+        _retry = null;
+      });
+      return;
+    }
     _lastScanned = qr;
     return _run(() async {
       final live = _live;
@@ -739,6 +767,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       setState(() {
         _queue = queue;
         _savedScan = queue.scans.any((scan) => scan.qr == qr);
+        _alreadySaved = false;
+        _heldCard = (qr: qr, seen: DateTime.now());
         _showQueue = false;
       });
   }
@@ -855,6 +885,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _refusal = null;
     _retry = null;
     _savedScan = false;
+    _alreadySaved = false;
     _recovering = false;
   });
 
@@ -877,46 +908,67 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   });
 
   @override
-  Widget build(BuildContext context) => Stack(
-    children: [
-      _screen(context),
-      Positioned(
-        top: 0,
-        left: 0,
-        right: 0,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 280),
-              switchInCurve: Curves.easeOutBack,
-              switchOutCurve: Curves.easeIn,
-              // With Reduce Motion on, the toast fades instead of sliding.
-              transitionBuilder: (child, animation) =>
-                  MediaQuery.disableAnimationsOf(context)
-                  ? FadeTransition(opacity: animation, child: child)
-                  : SlideTransition(
-                      position: Tween(
-                        begin: const Offset(0, -1.3),
-                        end: Offset.zero,
-                      ).animate(animation),
-                      child: FadeTransition(opacity: animation, child: child),
-                    ),
-              child: switch (_toast) {
-                final toast? => _SuccessToast(
-                  key: ValueKey(_toastId),
-                  served: toast.served,
-                  drinksLeft: toast.drinksLeft,
-                  onDismiss: _hideToast,
-                ),
-                null => const SizedBox.shrink(),
-              },
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final topInset = MediaQuery.viewPaddingOf(context).top;
+    // On an iPhone with a Dynamic Island the toast grows out of the island.
+    // Flutter can't ask for the island, so this goes by the top inset:
+    // island phones have 51 pt or more in portrait, notched ones less.
+    final island =
+        !reduceMotion &&
+        Theme.of(context).platform == TargetPlatform.iOS &&
+        topInset >= 51;
+    const toastGap = 8.0;
+    return Stack(
+      children: [
+        _screen(context),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, toastGap, 16, 0),
+              child: AnimatedSwitcher(
+                duration: Duration(milliseconds: island ? 520 : 280),
+                reverseDuration: Duration(milliseconds: island ? 360 : 280),
+                switchInCurve: island
+                    ? Curves.easeOutCubic
+                    : Curves.easeOutBack,
+                switchOutCurve: Curves.easeIn,
+                // With Reduce Motion on, the toast fades instead of moving.
+                transitionBuilder: (child, animation) => reduceMotion
+                    ? FadeTransition(opacity: animation, child: child)
+                    : island
+                    ? _IslandMorph(
+                        animation: animation,
+                        // From the toast's top edge up to the island's.
+                        rise: topInset + toastGap - _IslandMorph.islandTop,
+                        child: child,
+                      )
+                    : SlideTransition(
+                        position: Tween(
+                          begin: const Offset(0, -1.3),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: FadeTransition(opacity: animation, child: child),
+                      ),
+                child: switch (_toast) {
+                  final toast? => _SuccessToast(
+                    key: ValueKey(_toastId),
+                    served: toast.served,
+                    drinksLeft: toast.drinksLeft,
+                    onDismiss: _hideToast,
+                  ),
+                  null => const SizedBox.shrink(),
+                },
+              ),
             ),
           ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget _screen(BuildContext context) {
     if (_working) {
@@ -992,17 +1044,27 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
               ),
             ),
           ),
+          // A floating card, inset from the edges, so the camera shows
+          // around it.
           Align(
             alignment: Alignment.bottomCenter,
-            child: DecoratedBox(
-              decoration: const BoxDecoration(
-                color: launchBackground,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-              ),
-              child: SafeArea(
-                top: false,
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: launchBackground,
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x40000000),
+                      blurRadius: 24,
+                      offset: Offset(0, 8),
+                    ),
+                  ],
+                ),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1019,8 +1081,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                       if (_savedScan)
                         Semantics(
                           liveRegion: true,
-                          child: const Text(
-                            'Saved for sync. Wait for confirmation before serving.',
+                          child: Text(
+                            _alreadySaved
+                                ? 'Already saved. This guest is waiting to sync.'
+                                : 'Saved for sync. Wait for confirmation before serving.',
                           ),
                         ),
                       if (live != null && _pendingConfirmation)
@@ -1087,17 +1151,16 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     );
   }
 
+  // Full width and 52 tall, like the other buttons on the scanner card.
   Widget _recoveryAction(LiveBackend live) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const Text(
         'Resolve the previous confirmation before confirming another drink.',
       ),
-      const SizedBox(height: 8),
+      const SizedBox(height: 12),
       AppButton(
         onPressed: () => _recover(live),
-        height: 44,
-        expand: false,
         child: const Text('Recover confirmation'),
       ),
     ],
@@ -1573,6 +1636,79 @@ class _CameraViewState extends State<_CameraView> with WidgetsBindingObserver {
       ),
     ],
   );
+}
+
+/// Grows a toast out of the Dynamic Island, the way iOS live activities
+/// expand: a black pill the size of the island stretches and drops into
+/// the toast's place, then its colour and content fade in.
+class _IslandMorph extends StatelessWidget {
+  const _IslandMorph({
+    required this.animation,
+    required this.rise,
+    required this.child,
+  });
+
+  // The island on iPhone 14 Pro and later, in points.
+  static const islandTop = 11.0;
+  static const islandSize = Size(126, 37);
+
+  final Animation<double> animation;
+
+  /// How far above its resting place the toast starts.
+  final double rise;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: animation,
+    child: child,
+    builder: (context, child) {
+      final t = animation.value;
+      if (t >= 1) return child!;
+      // The black covering lifts in the second half, so the content
+      // appears once the shape has mostly grown.
+      final cover =
+          1 - Curves.easeIn.transform(((t - 0.35) / 0.55).clamp(0, 1));
+      return Transform.translate(
+        offset: Offset(0, -rise * (1 - t)),
+        child: ClipRRect(
+          clipper: _IslandClipper(t),
+          child: Stack(
+            children: [
+              child!,
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: cover),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _IslandClipper extends CustomClipper<RRect> {
+  _IslandClipper(this.t);
+
+  final double t;
+
+  @override
+  RRect getClip(Size size) {
+    const island = _IslandMorph.islandSize;
+    final width = lerpDouble(island.width, size.width, t)!;
+    final height = lerpDouble(island.height, size.height, t)!;
+    return RRect.fromRectAndRadius(
+      Rect.fromLTWH((size.width - width) / 2, 0, width, height),
+      Radius.circular(lerpDouble(island.height / 2, 20, t)!),
+    );
+  }
+
+  @override
+  bool shouldReclip(_IslandClipper old) => old.t != t;
 }
 
 class _SuccessToast extends StatelessWidget {

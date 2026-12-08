@@ -341,6 +341,84 @@ void main() {
     expect(find.text('Back to queue'), findsOneWidget);
   });
 
+  testWidgets('a saved card held in view or scanned again does not flicker', (
+    tester,
+  ) async {
+    final haptics = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          haptics.add(call.arguments as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final backend = _QueueBackend(_MemoryStore(null));
+    var nextQr = 'first';
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: backend,
+        scannerBuilder: (_, scanned) => TextButton(
+          onPressed: () => scanned(nextQr),
+          child: const Text('Read card'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> read(String qr) async {
+      nextQr = qr;
+      await tester.tap(find.text('Read card'));
+      await tester.pump();
+      // The scanner stays up: no spinner replaces it for a saved card.
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Read card'), findsOneWidget);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> scanNew(String qr) async {
+      nextQr = qr;
+      await tester.tap(find.text('Read card'));
+      await tester.pumpAndSettle();
+    }
+
+    await scanNew('first');
+    // The card stays in front of the camera after it is saved.
+    for (var i = 0; i < 5; i++) {
+      await read('first');
+    }
+    expect(backend.lookups, ['first']);
+    expect(
+      find.text('Saved for sync. Wait for confirmation before serving.'),
+      findsOneWidget,
+    );
+    expect(haptics, isEmpty);
+
+    // Another card, then the first card again on purpose.
+    await scanNew('second');
+    await read('first');
+    expect(
+      find.text('Already saved. This guest is waiting to sync.'),
+      findsOneWidget,
+    );
+    expect(haptics, ['HapticFeedbackType.heavyImpact']);
+    // Held in view, it stays quiet.
+    for (var i = 0; i < 5; i++) {
+      await read('first');
+    }
+    expect(haptics, ['HapticFeedbackType.heavyImpact']);
+    // Once offline, new cards are saved without a lookup.
+    expect(backend.lookups, ['first']);
+    expect(find.text('Scan queue (2)'), findsOneWidget);
+  });
+
   testWidgets('a saved scan syncs within 30 seconds of the network returning', (
     tester,
   ) async {
