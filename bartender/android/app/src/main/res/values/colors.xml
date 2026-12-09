@@ -2,7 +2,7 @@
 <resources>
     <color name="ic_launcher_background">#0F1A2B</color>
     <!-- The app's light window background. -->
-    <color name="drinkpass_launch_background">#F2F2F7</color>
+    <color name="drinkpass_launch_background">#FAF5EA</color>
     <!-- Navy launch screen (brand/README.md). -->
     <color name="drinkpass_splash_background">#0F1A2B</color>
 </resources>

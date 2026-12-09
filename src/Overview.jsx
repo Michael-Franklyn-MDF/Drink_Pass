@@ -10,8 +10,13 @@ const number = new Intl.NumberFormat("en");
 // Six rows keep the latest-drinks card level with the hourly chart beside it.
 const LATEST_ROWS = 6;
 
+const hourFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const twelveHour = hourFormat.formatToParts(new Date(2000, 0, 1, 19)).some((part) => part.type === "dayPeriod");
+
+// "7 PM" on a 12-hour clock, "19:00" on a 24-hour one, so the axis never shows a bare "19".
 function hourLabel(hour) {
-  return `${String(hour).padStart(2, "0")}:00`;
+  const label = hourFormat.format(new Date(2000, 0, 1, hour));
+  return twelveHour ? label.replace(/[:.]00/, "") : label;
 }
 
 export function initials(name = "") {
@@ -52,7 +57,7 @@ function HourChart({ day, hours }) {
                     </span>
                   )}
                 </span>
-                <span className="hour-label">{hours.length <= 12 || index % 2 === 0 ? String(hour).padStart(2, "0") : ""}</span>
+                <span className="hour-label">{hours.length <= 12 || index % 2 === 0 ? hourLabel(hour) : ""}</span>
               </div>
             ))}
           </div>
@@ -112,10 +117,11 @@ export default function Overview({ guests, orders, onShowOrders }) {
         </p>
         <p className="bento-hero-value">{number.format(drinks.total)}</p>
         <p className="bento-hero-label">{drinks.total === 1 ? "drink" : "drinks"} served</p>
+        {/* A staff/managers split, not progress: the legend swatches say which is which. */}
         <div className="bento-split" aria-hidden="true"><span style={{ width: `${staffShare}%` }} /></div>
         <div className="bento-split-legend">
-          <span>Staff {number.format(drinks.staff)}</span>
-          <span>Managers {number.format(drinks.managers)}</span>
+          <span><span className="legend-swatch is-staff" aria-hidden="true" />Staff {number.format(drinks.staff)}</span>
+          <span><span className="legend-swatch is-managers" aria-hidden="true" />Managers {number.format(drinks.managers)}</span>
         </div>
       </section>
 
@@ -126,7 +132,10 @@ export default function Overview({ guests, orders, onShowOrders }) {
         <div>
           <h2>Guests served</h2>
           <p className="overview-value">{number.format(stats.guests.served)} / {number.format(stats.guests.total)}</p>
-          <p className="overview-detail">{stats.guests.share}% have had a drink</p>
+          <p className="overview-detail">{(() => {
+            const waiting = stats.guests.total - stats.guests.served;
+            return waiting === 0 ? "Everyone has had a drink" : `${number.format(waiting)} still to be served`;
+          })()}</p>
         </div>
       </section>
 

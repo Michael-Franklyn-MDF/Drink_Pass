@@ -4,8 +4,8 @@
 
 :root {
   font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, sans-serif;
-  color: #1c1c1e;
-  background: #f2f2f7;
+  color: #2b1e16;
+  background: #faf5ea;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -16,15 +16,16 @@ body {
   min-width: 320px;
 }
 
+/* Same neutrals as Admin (.admin-shell) and the bartender app. */
 .app-shell {
   --surface: #fff;
-  --ink: #1c1c1e;
-  --muted: #57575c;
-  --subtle: #f2f2f7;
+  --ink: #2b1e16;
+  --muted: #6e6052;
+  --subtle: #efe5d2;
   --inverse: #fff;
-  --border: #e5e5ea;
+  --border: #e6d9c2;
   --error: #b42318;
-  --focus: #005bb8;
+  --focus: #8a5a00;
   width: 100%;
   max-width: 430px;
   min-height: 100svh;
@@ -55,8 +56,8 @@ body {
 }
 
 .top-bar span:last-child {
-  width: 87px;
   font-size: 15px;
+  white-space: nowrap;
 }
 
 .screen-content {
@@ -406,6 +407,8 @@ body:has(.dialog[open]) {
   --sand: #efe5d2;
   --line: #f1e7d4;
   --mustard: #e0a526;
+  /* Darker gold for charts on white or cream: 3.7:1 on white, 3.4:1 on cream. */
+  --mustard-chart: #b07c0e;
   --focus: #8a5a00;
   --display: "Bricolage Grotesque Variable", "Inter Variable", Inter, sans-serif;
   background: var(--cream);
@@ -866,7 +869,7 @@ body:has(.dialog[open]) {
 .guest-balance.is-empty { color: #9a3412; }
 .guest-dots { display: flex; gap: 5px; margin-right: 4px; }
 .guest-dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px #cdbfa6; }
-.guest-dot.is-left { background: var(--mustard); box-shadow: none; }
+.guest-dot.is-left { background: var(--mustard-chart); box-shadow: none; }
 .admin-screen .guest-card .guest-card-link { color: var(--cream); background: var(--ink); box-shadow: none; }
 
 .admin-list {
@@ -1147,6 +1150,10 @@ body:has(.dialog[open]) {
 
 .bento-split span { background: var(--mustard); }
 .bento-split-legend { display: flex; justify-content: space-between; gap: 12px; color: #e8d9b8; font-size: 13px; }
+.bento-split-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 10px; height: 10px; border-radius: 3px; }
+.legend-swatch.is-staff { background: var(--mustard); }
+.legend-swatch.is-managers { background: var(--cream); }
 
 .overview-tile,
 .overview-panel { padding: 22px; border-radius: 28px; background: var(--surface); }
@@ -1190,7 +1197,7 @@ body:has(.dialog[open]) {
   width: 92px;
   height: 92px;
   border-radius: 50%;
-  background: conic-gradient(var(--mustard) calc(var(--share) * 1%), var(--line) 0);
+  background: conic-gradient(var(--mustard-chart) calc(var(--share) * 1%), var(--line) 0);
 }
 
 .overview-ring span {
@@ -1236,7 +1243,7 @@ body:has(.dialog[open]) {
   background: var(--chart);
 }
 
-.hour-bar.is-peak { background: var(--mustard); }
+.hour-bar.is-peak { background: var(--mustard-chart); }
 
 .hour-value {
   position: absolute;
@@ -1257,6 +1264,7 @@ body:has(.dialog[open]) {
   font-size: 12px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .chart-tooltip {
@@ -1291,7 +1299,7 @@ body:has(.dialog[open]) {
 
 .bar-list-name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .bar-list-track { display: block; height: 10px; overflow: hidden; border-radius: 5px; background: var(--line); }
-.bar-list-bar { display: block; height: 100%; min-width: 4px; border-radius: 5px; background: var(--mustard); }
+.bar-list-bar { display: block; height: 100%; min-width: 4px; border-radius: 5px; background: var(--mustard-chart); }
 .bar-list-value { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* Latest drinks: a table that reads as a list. */

@@ -41,8 +41,8 @@ class AppButton extends StatelessWidget {
   /// Fill the available width. Set false for buttons that sit side by side.
   final bool expand;
 
-  // iOS tertiarySystemFill on a light background.
-  static const _grayFill = Color(0x1f767680);
+  // Admin's sand fill for secondary buttons (`--sand`).
+  static const _grayFill = Color(0xffefe5d2);
 
   @override
   Widget build(BuildContext context) {

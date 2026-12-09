@@ -2,12 +2,13 @@ import 'dart:ui';
 
 import 'launch_palette.dart';
 
-/// Shared colours for the bartender app. Neutrals match the Admin web app.
+/// Shared colours for the bartender app. Neutrals match the Admin web app
+/// (src/index.css, `.admin-shell`).
 abstract final class Palette {
   static const ink = brandCharcoal;
-  static const muted = Color(0xff57575c);
-  static const subtle = Color(0xff8e8e93);
-  static const border = Color(0xffe5e5ea);
+  static const muted = Color(0xff6e6052);
+  static const subtle = Color(0xffa39482);
+  static const border = Color(0xffe6d9c2);
   static const surface = Color(0xffffffff);
   static const background = launchBackground;
 
