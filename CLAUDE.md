@@ -1,0 +1,6 @@
+- Never put a secret or service-role key in `.env.local` or `.env.live`.
+- Use `npm run build:live` and `npm run deploy:live` for the Live Supabase project, not `npm run build`.
+- Run `npx wrangler deploy --dry-run` after `npm run build:live` to check output before deploying.
+- Deploy database migrations before the matching Edge Functions.
+- After changing `brand/active.json`, run `node tool/sync-brand.mjs` to copy the logo into the apps.
+- Confirm the database target before running any `--apply` command.
