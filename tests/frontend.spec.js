@@ -28,6 +28,9 @@ async function enterCode(page, code) {
   await page.getByRole("button", { name: "Scan code" }).click();
 }
 
+
+const guestCard = (page, text) => page.getByRole("list", { name: "Guests" }).getByRole("listitem").filter({ hasText: text });
+
 test("old guest links show physical-card instructions without loading live data", async ({ page }) => {
   const rpcCalls = [];
   page.on("request", (request) => {
@@ -97,6 +100,7 @@ test("the rehearsal scanner records one order and Admin exports it", async ({ pa
   await admin.getByLabel("Filter by bartender").selectOption("Bar 2");
   await expect(admin.getByRole("row", { name: /Taylor Demo.*STF-TEST/ })).toBeVisible();
   await expect(admin.getByRole("region", { name: "Standard staff" }).getByText("1 drink", { exact: true })).toBeVisible();
+  await expect(admin.getByRole("region", { name: "Order log" }).getByRole("columnheader", { name: "Date" })).toHaveCount(0);
   const downloadPromise = admin.waitForEvent("download");
   await admin.getByRole("button", { name: "Export spreadsheet" }).click();
   const download = await downloadPromise;
@@ -136,8 +140,8 @@ test("Admin still imports and adds Staff and Manager guests", async ({ page }) =
   await panel.getByRole("button", { name: "Import", exact: true }).click();
   await expect(page.getByText("2 imported. 1 duplicates skipped.")).toBeVisible();
   await page.getByRole("searchbox", { name: "Search guests" }).fill("imported");
-  await expect(page.getByRole("row", { name: /Imported Demo.*3 left/ })).toBeVisible();
-  await expect(page.getByRole("row", { name: /Imported Manager.*Manager/ })).toBeVisible();
+  await expect(guestCard(page, /Imported Demo.*3 left/)).toBeVisible();
+  await expect(guestCard(page, /Imported Manager.*Manager/)).toBeVisible();
   await expect(page.getByText("Alex Kamau")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Add guest" }).click();
@@ -147,7 +151,7 @@ test("Admin still imports and adds Staff and Manager guests", async ({ page }) =
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(panel).toBeHidden();
   await page.getByRole("searchbox", { name: "Search guests" }).fill("added");
-  await expect(page.getByRole("row", { name: /Added Demo.*5 left/ })).toBeVisible();
+  await expect(guestCard(page, /Added Demo.*5 left/)).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Stock" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /copy invitation/i })).toHaveCount(0);
@@ -181,8 +185,8 @@ test("Admin imports guest CSVs with text IDs and reports malformed files", async
   });
   await submit.click();
   await expect(page.getByText("2 imported. 1 duplicates skipped.")).toBeVisible();
-  await expect(page.getByRole("row", { name: /Taylor, "Tay" Demo.*0007.*0 left/ })).toBeVisible();
-  await expect(page.getByRole("row", { name: /CSV Manager.*0008.*Uncapped/ })).toBeVisible();
+  await expect(guestCard(page, /Taylor, "Tay" Demo.*0007.*0 left/)).toBeVisible();
+  await expect(guestCard(page, /CSV Manager.*0008.*Uncapped/)).toBeVisible();
 });
 
 test("the Excel guest template has a Guest type dropdown and a self-filling allowance", async ({ page }) => {
@@ -233,9 +237,9 @@ test("the Excel guest template has a Guest type dropdown and a self-filling allo
   await panel.getByRole("button", { name: "Import", exact: true }).click();
   await expect(page.getByText("3 imported. 0 duplicates skipped.")).toBeVisible();
   await page.getByRole("searchbox", { name: "Search guests" }).fill("template");
-  await expect(page.getByRole("row", { name: /Ann Template.*007.*5 left/ })).toBeVisible();
-  await expect(page.getByRole("row", { name: /Bo Template.*M-01.*Uncapped/ })).toBeVisible();
-  await expect(page.getByRole("row", { name: /Cy Template.*010.*3 left/ })).toBeVisible();
+  await expect(guestCard(page, /Ann Template.*007.*5 left/)).toBeVisible();
+  await expect(guestCard(page, /Bo Template.*M-01.*Uncapped/)).toBeVisible();
+  await expect(guestCard(page, /Cy Template.*010.*3 left/)).toBeVisible();
 });
 
 test("the rehearsal bartender can still manage the rehearsal drink list", async ({ page: bar }) => {
@@ -294,18 +298,17 @@ test("live Admin exports separate counts and order logs for Staff and Managers",
   }));
   await page.goto("/?backend=1&role=admin&event=" + event.id);
   await page.getByRole("button", { name: "Guests", exact: true }).click();
-  await expect(page.getByRole("row", { name: /Test Manager.*Manager/ })).toBeVisible();
-  const sidebar = page.getByRole("complementary");
-  await expect(sidebar.getByLabel("Event")).toHaveValue(event.id);
-  await expect(sidebar.getByText("27 Nov 2026", { exact: true })).toBeVisible();
-  await expect(sidebar.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
-  await expect(sidebar.getByLabel("Event")).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
-  await expect(sidebar.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await page.getByRole("button", { name: "Expand sidebar" }).click();
-  await expect(sidebar.getByLabel("Event")).toBeVisible();
+  await expect(guestCard(page, /Test Manager.*Manager/)).toBeVisible();
+  const topbar = page.locator(".admin-topbar");
+  await expect(topbar.getByText("27 Nov 2026", { exact: true })).toBeVisible();
+  await topbar.getByRole("button", { name: new RegExp("Event: " + event.name) }).click();
+  const switcher = page.getByRole("dialog", { name: "Your events" });
+  await expect(switcher.getByRole("button", { name: new RegExp(event.name) })).toHaveAttribute("aria-current", "true");
+  await expect(switcher.getByRole("button", { name: "+ New event" })).toBeVisible();
+  await switcher.getByRole("button", { name: "Close" }).click();
+  await expect(switcher).toBeHidden();
+  await expect(topbar.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(topbar.getByRole("navigation", { name: "Admin sections" })).toBeVisible();
   await expect(page.getByRole("button", { name: /copy invitation/i })).toHaveCount(0);
   await expect(page.getByRole("link")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Drinks", exact: true })).toHaveCount(0);
@@ -315,6 +318,13 @@ test("live Admin exports separate counts and order logs for Staff and Managers",
   await expect(page.getByText("3 drinks served")).toBeVisible();
   await expect(page.getByRole("region", { name: "Standard staff" }).getByText("2 drinks")).toBeVisible();
   await expect(page.getByRole("region", { name: "Managers" }).getByText("1 drink", { exact: true })).toBeVisible();
+  const log = page.getByRole("region", { name: "Order log" });
+  await expect(log.getByRole("row", { name: /Test Staff.*STF-TEST.*Amina/ }).first()).toBeVisible();
+  await expect(log.getByText("Test Manager")).toHaveCount(0);
+  await expect(log.getByRole("columnheader", { name: "Date" })).toBeVisible();
+  await page.getByRole("button", { name: /^Managers/ }).click();
+  await expect(log.getByRole("row", { name: /Test Manager.*MGR-TEST.*Brian/ })).toBeVisible();
+  await expect(log.getByText("Test Staff")).toHaveCount(0);
 
   const pendingDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export spreadsheet" }).click();
@@ -367,7 +377,7 @@ test("live Admin views, downloads and deliberately replaces a guest QR", async (
   });
   await page.goto("/admin?event=" + event.id);
   await page.getByRole("button", { name: "Guests", exact: true }).click();
-  const row = page.getByRole("row", { name: /Test Staff/ });
+  const row = guestCard(page, /Test Staff/);
   await row.getByRole("button", { name: "Manage QR for Test Staff" }).click();
   const dialog = page.getByRole("dialog", { name: "Guest QR code" });
   const qr = dialog.getByRole("img", { name: "QR code for Test Staff" });
@@ -544,7 +554,7 @@ test("live Admin shows its layout while loading and offers a retry when slow", a
   await expect(page.getByRole("heading", { name: "Connect to Drink Pass" })).toHaveCount(0);
   await page.clock.runFor(300);
   await expect(skeleton).toBeVisible();
-  await expect(skeleton.locator(".admin-sidebar img[alt='Drink Pass']").first()).toBeAttached();
+  await expect(skeleton.locator(".admin-topbar img[alt='Drink Pass']").first()).toBeAttached();
   await expect(page.getByText("Still connecting to Drink Pass…")).toHaveCount(0);
 
   await page.clock.runFor(8_000);
