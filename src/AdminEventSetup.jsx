@@ -19,20 +19,55 @@ export function formatEventDate(value) {
   return Number.isNaN(date.getTime()) ? String(value ?? "") : eventDateFormat.format(date);
 }
 
-export function EventPicker({ event, events, onCreate }) {
+// The top bar's event chip; it opens EventSwitcher.
+export function EventButton({ event, onOpen }) {
   return (
-    <div className="event-picker">
-      <label className="event-picker-label" htmlFor="admin-event">Event</label>
-      <select id="admin-event" className="event-picker-select" value={event.id} onChange={({ target }) => {
-        const selected = events.find(({ id }) => id === target.value);
-        if (selected) window.location.assign(eventLink("admin", selected));
-      }}>
-        {events.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-      </select>
-      <p className="event-picker-date">{formatEventDate(event.date)}</p>
-      <button className="event-picker-new" type="button" onClick={onCreate}>+ New event</button>
-      {!event.usesCards && <a className="event-picker-link" href={eventLink("bartender", event)}>Web bartender (rehearsal)</a>}
-    </div>
+    <button type="button" className="event-switch" aria-haspopup="dialog" onClick={onOpen}>
+      <span className="visually-hidden">Event: </span>
+      <span className="event-switch-name">{event.name}</span>
+      <span className="event-switch-date">{formatEventDate(event.date)}</span>
+      <span className="event-switch-chevron" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5"
+          strokeLinecap="round" strokeLinejoin="round"><path d="M7 10l5 5 5-5" /></svg>
+      </span>
+    </button>
+  );
+}
+
+export function EventSwitcher({ event, events, onCreate, close }) {
+  const today = localDate(Date.now());
+  return (
+    <Dialog titleId="event-switcher-title" onClose={close} className="event-switcher">
+      <div className="event-switcher-header">
+        <h2 id="event-switcher-title">Your events</h2>
+        <button type="button" className="event-switcher-close" aria-label="Close" onClick={close}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"
+            strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <ul className="event-switcher-grid">
+        {events.map((item) => {
+          const current = item.id === event.id;
+          const status = current ? "Open now" : item.date >= today ? "Upcoming" : "Past";
+          return (
+            <li key={item.id}>
+              <button type="button" className="event-card" aria-current={current ? "true" : undefined}
+                onClick={() => current ? close() : window.location.assign(eventLink("admin", item))}>
+                <span className="event-card-status">{status}</span>
+                <strong>{item.name}</strong>
+                <span className="event-card-date">{formatEventDate(item.date)}</span>
+              </button>
+            </li>
+          );
+        })}
+        <li>
+          <button type="button" className="event-card event-card-new" onClick={onCreate}>+ New event</button>
+        </li>
+      </ul>
+      {!event.usesCards && (
+        <a className="event-switcher-link" href={eventLink("bartender", event)}>Open the web bartender (rehearsal)</a>
+      )}
+    </Dialog>
   );
 }
 

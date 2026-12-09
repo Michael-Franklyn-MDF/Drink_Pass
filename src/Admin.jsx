@@ -2,12 +2,11 @@ import { useState } from "react";
 import {
   addGuests, backendMode, formatTime, IDENTIFIER_TYPES, INITIAL_VOUCHERS, localDate, useEvent,
 } from "./eventStore.js";
-import { EventDialog, EventPicker, formatEventDate } from "./AdminEventSetup.jsx";
-import { readCollapsed, saveCollapsed } from "./adminSidebar.js";
+import { EventButton, EventDialog, EventSwitcher, formatEventDate } from "./AdminEventSetup.jsx";
 import { cardReport, cardReportSheets, COUNT_COLUMNS, DETAIL_COLUMNS } from "./cardReport.js";
 import BulkCardDialog from "./BulkCardDialog.jsx";
 import GuestCardDialog from "./GuestCardDialog.jsx";
-import Overview from "./Overview.jsx";
+import Overview, { initials } from "./Overview.jsx";
 import { useSession } from "./session.js";
 import { Dialog, ScreenTitle, TextField } from "./ui.jsx";
 
@@ -16,6 +15,7 @@ const NAV_TABS = Object.entries(TABS).map(([id, [, label]]) => ({ id, label }));
 const IMPORT_COLUMNS = ["Full name", "Identifier", "Department", "Guest type", "Identifier type", "Drink allowance"];
 const LEGACY_COLUMNS = { "guest type": "role", "drink allowance": "vouchers" };
 const ORDER_COLUMNS = ["Drink", "Guest", "Date", "Time", "Bartender"];
+const DATE_COLUMN = DETAIL_COLUMNS.indexOf("Date");
 
 function ChoiceField({ label, name, options, ...props }) {
   return (
@@ -101,8 +101,6 @@ function Icon({ path }) {
 }
 
 const ICONS = {
-  collapse: "M15 6l-6 6 6 6",
-  expand: "M9 6l6 6-6 6",
   signOut: "M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11",
 };
 
@@ -213,9 +211,10 @@ export default function Admin() {
   const cardEvent = !backendMode || data.event?.usesCards === true;
   const canManageCards = backendMode && data.event?.usesCards === true;
   const session = useSession();
-  const [collapsed, setCollapsed] = useState(readCollapsed);
   const [active, setActive] = useState("overview");
   const [query, setQuery] = useState("");
+  const [guestFilter, setGuestFilter] = useState("all");
+  const [orderGroup, setOrderGroup] = useState("staff");
   const [panel, setPanel] = useState(null);
   const [date, setDate] = useState(backendMode ? "all" : "today");
   const [bartender, setBartender] = useState("all");
@@ -229,20 +228,25 @@ export default function Admin() {
     (bartender === "all" || bartender === order.bartender),
   );
   const search = query.trim().toLowerCase();
+  const servedGuests = new Set(data.orders.map((order) => order.guest?.id).filter(Boolean));
   const guests = data.guests.filter((guest) => [guest.fullName, guest.identifier, guest.department, guest.role]
-    .some((value) => value.toLowerCase().includes(search)));
+    .some((value) => value.toLowerCase().includes(search)) && (
+    guestFilter === "all" ||
+    (guestFilter === "staff" && guest.role !== "manager") ||
+    (guestFilter === "managers" && guest.role === "manager") ||
+    (guestFilter === "waiting" && !servedGuests.has(guest.id))));
+  const drinkCounts = new Map();
+  for (const order of orders) drinkCounts.set(order.drink, (drinkCounts.get(order.drink) ?? 0) + 1);
+  const topDrinks = [...drinkCounts].filter(([drink]) => drink)
+    .sort((first, second) => second[1] - first[1] || first[0].localeCompare(second[0])).slice(0, 4);
   const orderRows = orders.map((order) => [
     order.drink, order.guest.fullName,
     localDate(order.scannedAt), formatTime(order.scannedAt), order.bartender,
   ]);
   const report = cardEvent ? cardReport(orders) : null;
-
-  function toggleSidebar() {
-    setCollapsed((value) => {
-      saveCollapsed(!value);
-      return !value;
-    });
-  }
+  // One date selected: every row would repeat it, so the on-screen log drops the column.
+  const showDate = date === "all";
+  const logColumns = DETAIL_COLUMNS.filter((_, index) => showDate || index !== DATE_COLUMN);
 
   async function exportSpreadsheet() {
     setError("");
@@ -257,52 +261,48 @@ export default function Admin() {
 
   return (
     <>
-      <section className={`admin-screen admin-${active}${collapsed ? " admin-collapsed" : ""}`} aria-label="Admin workspace">
-        <aside className="admin-sidebar">
-          <div className="admin-sidebar-top">
-            <div className="admin-brand">
-              <img className="admin-brand-mark" src="/assets/brand/mark.svg" alt="Drink Pass" width="32" height="32" />
-              <span className="admin-brand-text">
-                <img src="/assets/brand/lockup-horizontal.svg" alt="Drink Pass" height="28" />
-                <span>Admin workspace</span>
+      <section className={`admin-screen admin-${active}`} aria-label="Admin workspace">
+        <header className="admin-topbar">
+          <div className="admin-topbar-inner">
+            <span className="admin-brand">
+              <span className="admin-brand-mark">
+                <img src="/assets/brand/mark.svg" alt="Drink Pass" width="26" height="26" />
               </span>
+              <span className="admin-brand-name" aria-hidden="true">Drink Pass</span>
+            </span>
+            <nav className="admin-tabs" aria-label="Admin sections">
+              {NAV_TABS.map(({ id, label }) => (
+                <button key={id} type="button" aria-current={id === active ? "page" : undefined}
+                  onClick={() => { setActive(id); setNotice(""); setError(""); }}>
+                  {label}
+                </button>
+              ))}
+            </nav>
+            <div className="admin-topbar-end">
+              {data.event && <EventButton event={data.event} onOpen={() => setPanel({ type: "events" })} />}
+              {!backendMode && <span className="admin-demo-badge">Demo mode</span>}
+              {session && (
+                <div className="admin-account">
+                  <span className="admin-avatar" title={session.email} aria-hidden="true">
+                    {(session.email || "?").slice(0, 1).toUpperCase()}
+                  </span>
+                  <button type="button" className="admin-sign-out" onClick={session.signOut}
+                    aria-label="Sign out" title={session.email ? `Sign out ${session.email}` : "Sign out"}>
+                    <Icon path={ICONS.signOut} />
+                  </button>
+                </div>
+              )}
             </div>
-            <button type="button" className="admin-sidebar-toggle" onClick={toggleSidebar} aria-expanded={!collapsed}
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
-              <Icon path={collapsed ? ICONS.expand : ICONS.collapse} />
-            </button>
           </div>
-          {data.event && !collapsed && (
-            <EventPicker event={data.event} events={data.events} onCreate={() => setPanel({ type: "event" })} />
-          )}
-          <nav aria-label="Admin sections">
-            {NAV_TABS.map(({ id, label }) => (
-              <button key={id} type="button" aria-current={id === active ? "page" : undefined}
-                aria-label={label} title={collapsed ? label : undefined}
-                onClick={() => { setActive(id); setNotice(""); setError(""); }}>
-                <img src={`/assets/${id}.svg`} alt="" />
-                <span className="admin-nav-label">{label}</span>
-              </button>
-            ))}
-          </nav>
-          {session && (
-            <div className="admin-account">
-              {!collapsed && <span className="admin-account-email" title={session.email}>{session.email || "Signed in"}</span>}
-              <button type="button" className="admin-sign-out" onClick={session.signOut}
-                aria-label="Sign out" title={collapsed ? "Sign out" : undefined}>
-                <Icon path={ICONS.signOut} />
-                <span className="admin-nav-label">Sign out</span>
-              </button>
-            </div>
-          )}
-        </aside>
+        </header>
         <div className="admin-workspace">
-          <header className="admin-workspace-bar">{data.event?.name ?? "Drink Pass"} / <strong>{TABS[active][0]}</strong>
-            {!backendMode && <span> · Demo mode</span>}
-          </header>
           <div className="admin-content">
             <div className="admin-page-header">
-              <ScreenTitle>{TABS[active][0]}</ScreenTitle>
+              <ScreenTitle>
+                {TABS[active][0]}
+                {active === "guests" && <span className="admin-title-count">{data.guests.length}</span>}
+                {active === "orders" && <span className="admin-title-count">{orders.length}</span>}
+              </ScreenTitle>
               <div className="admin-page-actions">
                 {active === "guests" && (
                   <>
@@ -330,44 +330,40 @@ export default function Admin() {
                 <div className="admin-search">
                   <input className="text-field" type="search" aria-label="Search guests" placeholder="Search by name, Staff ID or department"
                     value={query} onChange={(event) => setQuery(event.target.value)} />
+                  <div className="admin-segmented" role="group" aria-label="Show guests">
+                    {[["all", "All"], ["staff", "Staff"], ["managers", "Managers"], ["waiting", "Not yet served"]].map(([id, label]) => (
+                      <button key={id} type="button" aria-pressed={guestFilter === id} onClick={() => setGuestFilter(id)}>{label}</button>
+                    ))}
+                  </div>
                   <p className="admin-result-count" aria-live="polite">
-                    {search ? `Showing ${guests.length} of ${data.guests.length}` : `${data.guests.length} ${data.guests.length === 1 ? "guest" : "guests"}`}
+                    {search || guestFilter !== "all"
+                      ? `Showing ${guests.length} of ${data.guests.length}`
+                      : `${data.guests.length} ${data.guests.length === 1 ? "guest" : "guests"}`}
                   </p>
                 </div>
-                {guests.length > 0 && <div className="admin-table-panel">
-                  <table className="admin-table" aria-label="Guests">
-                    <thead>
-                      <tr>
-                        {["Guest name", cardEvent ? "Staff ID" : "Identifier", "Department", "Guest type", "Balance"]
-                          .map((column) => <th key={column} scope="col">{column}</th>)}
-                        {canManageCards && <th scope="col">QR code</th>}
-                      </tr>
-                    </thead>
-                    <tbody>{guests.map((guest) => (
-                      <tr key={guest.id}>
-                        <th scope="row">{guest.fullName}</th>
-                        <td>{guest.identifier}</td>
-                        <td>{guest.department}</td>
-                        <td>{guest.role === "manager" ? "Manager" : "Staff"}</td>
-                        <td>{guest.role === "manager" ? "Uncapped" : `${guest.remaining} left`}</td>
-                        {canManageCards && <td>
-                          <button type="button" className="button button-secondary button-small guest-card-link" aria-label={`Manage QR for ${guest.fullName}`}
-                            onClick={() => setPanel({ type: "guest-card", guest })}>Manage QR</button>
-                        </td>}
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>}
+                {guests.length > 0 && (
+                  <ul className="guest-grid" aria-label="Guests">
+                    {guests.map((guest) => <GuestCard key={guest.id} guest={guest}
+                      onManage={canManageCards ? () => setPanel({ type: "guest-card", guest }) : null} />)}
+                  </ul>
+                )}
                 {!data.guests.length && (
                   <p className="admin-empty">No guests yet. Import a guest list or add a guest.</p>
                 )}
                 {data.guests.length > 0 && !guests.length && (
-                  <p className="admin-empty">No guests match “{query.trim()}”.</p>
+                  <p className="admin-empty">{search ? <>No guests match “{query.trim()}”.</> : "No guests in this group."}</p>
                 )}
               </>
             )}
             {active === "orders" && (
               <>
+                {topDrinks.length > 0 && (
+                  <dl className="top-drinks" aria-label="Most served drinks">
+                    {topDrinks.map(([drink, count]) => (
+                      <div className="top-drink" key={drink}><dt>{drink}</dt><dd>{count}</dd></div>
+                    ))}
+                  </dl>
+                )}
                 <div className="admin-filters">
                   <label className="admin-filter">
                     <span>Date</span>
@@ -384,19 +380,42 @@ export default function Admin() {
                       {bartenders.map((name) => <option key={name} value={name}>{name}</option>)}
                     </select>
                   </label>
+                  <p className="admin-total"><strong>{orders.length}</strong> {orders.length === 1 ? "drink" : "drinks"} served</p>
                 </div>
-                <p className="admin-total"><strong>{orders.length}</strong> {orders.length === 1 ? "drink" : "drinks"} served</p>
-                {report ? report.map(({ role, title, total, detailRows }) => (
-                  <section className="card-orders" key={role} aria-label={title}>
-                    <h2>{title}</h2>
-                    <p>{total} {total === 1 ? "drink" : "drinks"}</p>
-                    {detailRows.length > 0 && (
-                      <div className="admin-table-panel">
-                        <ReportTable columns={DETAIL_COLUMNS} rows={detailRows} />
+                {report ? (
+                  <>
+                    <div className="card-orders-summary">
+                      {report.map(({ role, title, total, countRows }) => (
+                        <section className={`card-orders-total${role === orderGroup ? " is-selected" : ""}`} key={role} aria-label={title}>
+                          <h2>{title}</h2>
+                          <p className="card-orders-count">{total} {total === 1 ? "drink" : "drinks"}</p>
+                          <p className="card-orders-detail">
+                            {countRows.length} {countRows.length === 1 ? "guest" : "guests"}
+                            {orders.length > 0 && ` · ${Math.round((total / orders.length) * 100)}% of drinks`}
+                          </p>
+                        </section>
+                      ))}
+                    </div>
+                    {orders.length > 0 && (
+                      <div className="admin-segmented card-orders-switch" role="group" aria-label="Show order log for">
+                        {report.map(({ role, title, total }) => (
+                          <button key={role} type="button" aria-pressed={orderGroup === role} onClick={() => setOrderGroup(role)}>
+                            {title} <span className="card-orders-switch-count">{total}</span>
+                          </button>
+                        ))}
                       </div>
                     )}
-                  </section>
-                )) : <ul className="admin-list order-list">
+                    {report.filter(({ role }) => role === orderGroup && orders.length > 0).map(({ role, title, detailRows }) => (
+                      <section className="card-orders" key={role} aria-label="Order log">
+                        {detailRows.length > 0 ? (
+                          <div className="admin-table-panel">
+                            <ReportTable columns={logColumns} rows={detailRows.map((row) => row.filter((_, index) => showDate || index !== DATE_COLUMN))} />
+                          </div>
+                        ) : <p className="overview-empty">No drinks for {title.toLowerCase()} match these filters.</p>}
+                      </section>
+                    ))}
+                  </>
+                ) : <ul className="admin-list order-list">
                   {orders.map((order) => (
                     <li key={order.id}>
                       <div>{order.drink} · {formatTime(order.scannedAt)}</div>
@@ -428,6 +447,10 @@ export default function Admin() {
           )) : <ReportTable columns={ORDER_COLUMNS} rows={orderRows} />}
         </section>
       )}
+      {panel?.type === "events" && data.event && (
+        <EventSwitcher event={data.event} events={data.events ?? [data.event]}
+          onCreate={() => setPanel({ type: "event" })} close={() => setPanel(null)} />
+      )}
       {panel?.type === "event" && <EventDialog close={() => setPanel(null)} />}
       {panel?.type === "guest-card" && canManageCards && (
         <GuestCardDialog event={data.event.id} guest={panel.guest} close={() => setPanel(null)} />
@@ -440,6 +463,42 @@ export default function Admin() {
           defaultVouchers={data.event?.defaultVouchers ?? INITIAL_VOUCHERS} cardEvent={cardEvent} />
       )}
     </>
+  );
+}
+
+function GuestCard({ guest, onManage }) {
+  const manager = guest.role === "manager";
+  const allowance = Number(guest.allowance);
+  const remaining = Number(guest.remaining) || 0;
+  // Dots read at a glance for the usual small allowances; larger ones get the count alone.
+  const dots = !manager && Number.isInteger(allowance) && allowance > 0 && allowance <= 10;
+  return (
+    <li className="guest-card">
+      <div className="guest-card-top">
+        <span className="guest-avatar" aria-hidden="true">{initials(guest.fullName)}</span>
+        <div className="guest-card-who">
+          <h2 className="guest-card-name">{guest.fullName}</h2>
+          <p className="guest-card-meta">{guest.identifier} · {guest.department}</p>
+        </div>
+        <span className="guest-type">{manager ? "Manager" : "Staff"}</span>
+      </div>
+      <div className="guest-card-bottom">
+        <span className={`guest-balance${!manager && remaining === 0 ? " is-empty" : ""}`}>
+          {dots && (
+            <span className="guest-dots" aria-hidden="true">
+              {Array.from({ length: allowance }, (_, index) => (
+                <span key={index} className={`guest-dot${index < remaining ? " is-left" : ""}`} />
+              ))}
+            </span>
+          )}
+          {manager ? "Uncapped" : `${remaining} left`}
+        </span>
+        {onManage && (
+          <button type="button" className="button button-small guest-card-link" aria-label={`Manage QR for ${guest.fullName}`}
+            onClick={onManage}>QR code</button>
+        )}
+      </div>
+    </li>
   );
 }
 
