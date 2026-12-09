@@ -3,3 +3,8 @@
 .idea/
 *.iml
 build/
+
+# Android release signing (never commit)
+key.properties
+*.jks
+*.keystore
