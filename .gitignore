@@ -12,3 +12,6 @@ supabase/.temp/
 
 # Local handoff notes (environment details, not for the repo)
 HANDOFF.md
+
+# Android Studio / IntelliJ caches (machine-specific)
+.idea/caches/
