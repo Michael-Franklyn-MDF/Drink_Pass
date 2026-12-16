@@ -77,11 +77,15 @@ class GuestCard {
 }
 
 class CardFailure implements Exception {
-  const CardFailure(this.reason, {this.retryable = false});
+  const CardFailure(this.reason, {this.retryable = false, this.nextDrinkAt});
 
   /// Fixed text that analytics and the scan queue use as a key.
   final String reason;
   final bool retryable;
+
+  /// When a guest refused for the cooldown can be served again, in local
+  /// time. Only servers from fix 10 on send it, so it may be missing.
+  final DateTime? nextDrinkAt;
 
   /// What the bartender reads on the result screen.
   String get said => switch (reason) {
@@ -181,15 +185,24 @@ class LiveBackend implements BartenderBackend {
     throw const CardFailure('Service unavailable. Try again.', retryable: true);
   }
 
-  CardFailure _refusal(Object? status) => CardFailure(switch (status) {
-    'card_expired' => 'This pass has expired',
-    'card_voided' => 'This pass is no longer valid',
-    'no_drinks_left' => 'No drinks left',
-    'cooldown_active' => 'Please wait five minutes between drinks',
-    'already_redeemed' => 'This drink was already confirmed',
-    'unknown_device' => 'This device is not registered',
-    _ => 'Card not recognized',
-  });
+  CardFailure _refusal(Map<String, dynamic> data) {
+    final status = data['status'];
+    final next = data['nextDrinkAt'];
+    return CardFailure(
+      switch (status) {
+        'card_expired' => 'This pass has expired',
+        'card_voided' => 'This pass is no longer valid',
+        'no_drinks_left' => 'No drinks left',
+        'cooldown_active' => 'Please wait five minutes between drinks',
+        'already_redeemed' => 'This drink was already confirmed',
+        'unknown_device' => 'This device is not registered',
+        _ => 'Card not recognized',
+      },
+      nextDrinkAt: status == 'cooldown_active' && next is String
+          ? DateTime.tryParse(next)?.toLocal()
+          : null,
+    );
+  }
 
   @override
   Future<GuestCard> lookup(String qr) async {
@@ -219,7 +232,7 @@ class LiveBackend implements BartenderBackend {
           'invalid_signature' ||
           'card_not_found' ||
           'invalid_request':
-        throw _refusal(data['status']);
+        throw _refusal(data);
       case 'unknown_device':
         throw const CardFailure(
           'This device is not registered',
@@ -392,7 +405,7 @@ class LiveBackend implements BartenderBackend {
         await _storage(
           () => _store.update((current) => (current.withPending(null), null)),
         );
-        throw _refusal(data['status']);
+        throw _refusal(data);
       case 'unknown_device' || 'request_conflict':
         throw const CardFailure(
           'Contact the technical operator to recover this confirmation with the original device registration.',
@@ -441,7 +454,10 @@ class DemoBackend implements BartenderBackend {
     final now = DateTime.now();
     final last = _lastServed[qr];
     if (last != null && now.difference(last) < const Duration(minutes: 5)) {
-      throw const CardFailure('Please wait five minutes between drinks');
+      throw CardFailure(
+        'Please wait five minutes between drinks',
+        nextDrinkAt: last.add(const Duration(minutes: 5)),
+      );
     }
     if (guest.drinksLeft == 0) throw const CardFailure('No drinks left');
     if (qr == staffCard) _remaining -= 1;
@@ -1745,6 +1761,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         : unsure
         ? 'Not checked yet'
         : "Don't serve";
+    // Only a firm cooldown refusal from a server that sends the time.
+    final next = unsure ? null : refusal?.nextDrinkAt;
     final reason = switch (refusal) {
       null => null,
       _ when recover =>
@@ -1792,6 +1810,16 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                         reason,
                         style: text.titleLarge!.copyWith(
                           fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    if (next != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Next drink from '
+                        '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(next))}',
+                        style: text.titleLarge!.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ],
