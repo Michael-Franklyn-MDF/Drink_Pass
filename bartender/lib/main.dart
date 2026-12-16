@@ -1040,10 +1040,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                   const CircularProgressIndicator(),
                   Text(
                     _workingLabel,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      color: Palette.mutedOnDark,
-                    ),
+                    style: AppType.body.copyWith(color: Palette.mutedOnDark),
                   ),
                 ],
               ),
@@ -1156,13 +1153,11 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                                   constraints: const BoxConstraints(
                                     maxWidth: 300,
                                   ),
-                                  child: const Text(
+                                  child: Text(
                                     'Hold the QR code inside the frame',
                                     textAlign: TextAlign.center,
-                                    style: TextStyle(
+                                    style: AppType.label.copyWith(
                                       color: Colors.white,
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w600,
                                       shadows: [
                                         Shadow(
                                           color: Color(0xcc000000),
@@ -1203,7 +1198,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                             key: const ValueKey('scanner-sheet'),
                             decoration: BoxDecoration(
                               color: Palette.raised,
-                              borderRadius: BorderRadius.circular(28),
+                              borderRadius: BorderRadius.circular(Radii.sheet),
                               boxShadow: const [
                                 BoxShadow(
                                   color: Color(0x40000000),
@@ -1213,7 +1208,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                               ],
                             ),
                             child: ClipRRect(
-                              borderRadius: BorderRadius.circular(28),
+                              borderRadius: BorderRadius.circular(Radii.sheet),
                               // Scrolls when there is more than fits above it.
                               child: SingleChildScrollView(
                                 padding: const EdgeInsets.all(20),
@@ -1308,7 +1303,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         return DecoratedBox(
           decoration: BoxDecoration(
             color: Palette.amber,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(Radii.card),
           ),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -1359,10 +1354,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       button: true,
       child: Material(
         color: Palette.amber,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(Radii.banner),
         child: InkWell(
           onTap: () => setState(() => _showQueue = true),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(Radii.banner),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 52),
             child: Padding(
@@ -1374,9 +1369,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                   Expanded(
                     child: Text(
                       label,
-                      style: const TextStyle(
+                      style: AppType.label.copyWith(
                         color: Palette.black,
-                        fontSize: 17,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -1535,13 +1529,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       child: _Page(
         status: _statusStrip(),
         body: [
-          const Text(
+          Text(
             'Match the name and card colour to the card in hand.',
-            style: TextStyle(fontSize: 15, color: Palette.mutedOnDark),
+            style: AppType.secondary.copyWith(color: Palette.mutedOnDark),
           ),
           const SizedBox(height: 16),
           ClipRRect(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(Radii.card),
             child: ColoredBox(
               color: Palette.raised,
               child: Column(
@@ -1563,9 +1557,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                             alignment: Alignment.centerLeft,
                             child: Text(
                               bandLabel,
-                              style: TextStyle(
+                              style: AppType.secondary.copyWith(
                                 color: bandInk,
-                                fontSize: 15,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 0.8,
                               ),
@@ -1582,30 +1575,22 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                       children: [
                         Text(
                           card.name,
-                          style: const TextStyle(
-                            color: Palette.white,
-                            fontSize: 36,
-                            fontWeight: FontWeight.w700,
-                            height: 1.1,
-                          ),
+                          style: AppType.name.copyWith(color: Palette.white),
                         ),
                         if (card.staffId case final id?) ...[
                           const SizedBox(height: 10),
                           Text(
                             'Staff ID $id',
-                            style: const TextStyle(
+                            style: AppType.subtitle.copyWith(
                               color: Palette.white,
-                              fontSize: 22,
-                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ],
                         const SizedBox(height: 6),
                         Text(
                           card.department,
-                          style: const TextStyle(
+                          style: AppType.body.copyWith(
                             color: Palette.mutedOnDark,
-                            fontSize: 16,
                           ),
                         ),
                         const SizedBox(height: 18),
@@ -1707,8 +1692,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                       const SizedBox(height: 12),
                       Text(
                         reason,
-                        style: text.bodyLarge!.copyWith(
-                          fontSize: 20,
+                        style: text.titleLarge!.copyWith(
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -1729,10 +1713,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                         const SizedBox(height: 16),
                         Text(
                           'Check whether this drink was already handed over before serving.',
-                          style: text.bodyLarge!.copyWith(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          style: text.titleLarge,
                         ),
                       ],
                     ],
@@ -2076,10 +2057,10 @@ class _Toast extends StatelessWidget {
         color: fill,
         elevation: 10,
         shadowColor: Colors.black54,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(Radii.card),
         child: InkWell(
           onTap: onDismiss,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(Radii.card),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 14, 18, 14),
             child: Row(
@@ -2100,8 +2081,7 @@ class _Toast extends StatelessWidget {
                       children: [
                         Text(
                           label,
-                          style: const TextStyle(
-                            fontSize: 15,
+                          style: AppType.secondary.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -2109,15 +2089,13 @@ class _Toast extends StatelessWidget {
                           headline,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 22,
+                          style: AppType.subtitle.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                         Text(
                           details,
-                          style: TextStyle(
-                            fontSize: 15,
+                          style: AppType.secondary.copyWith(
                             color: ink.withValues(alpha: 0.85),
                           ),
                         ),
@@ -2166,7 +2144,7 @@ class _QueueRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: Palette.white,
         border: Border.all(color: Palette.border),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(Radii.card),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
@@ -2179,11 +2157,7 @@ class _QueueRow extends StatelessWidget {
               children: [
                 Text(
                   '#$number',
-                  style: const TextStyle(
-                    color: Palette.muted,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: AppType.label.copyWith(color: Palette.muted),
                 ),
                 Expanded(
                   child: Column(
@@ -2195,8 +2169,7 @@ class _QueueRow extends StatelessWidget {
                             (refusal != null
                                 ? "Don't serve"
                                 : 'Not checked yet'),
-                        style: const TextStyle(
-                          fontSize: 17,
+                        style: AppType.label.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -2260,17 +2233,13 @@ class _DrinksLeft extends StatelessWidget {
     children: [
       Text(
         left == null ? 'No limit' : '$left',
-        style: const TextStyle(
-          color: Palette.white,
-          fontSize: 28,
-          fontWeight: FontWeight.w700,
-        ),
+        style: AppType.title.copyWith(color: Palette.white),
       ),
       if (left != null)
         Flexible(
           child: Text(
             left == 1 ? 'drink left' : 'drinks left',
-            style: const TextStyle(color: Palette.mutedOnDark, fontSize: 17),
+            style: AppType.body.copyWith(color: Palette.mutedOnDark),
           ),
         ),
     ],
@@ -2313,13 +2282,7 @@ class _Page extends StatelessWidget {
                     children: [
                       if (largeText) ...top,
                       if (heading case final heading?) ...[
-                        Text(
-                          heading,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 34,
-                          ),
-                        ),
+                        Text(heading, style: AppType.title),
                         const SizedBox(height: 12),
                       ],
                       ...body,
@@ -2390,7 +2353,7 @@ class _StatusStrip extends StatelessWidget {
     button: onTap != null,
     child: Material(
       color: Palette.raised,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(Radii.card),
       child: InkWell(
         onTap: switch (onTap) {
           final tap? => () {
@@ -2399,7 +2362,7 @@ class _StatusStrip extends StatelessWidget {
           },
           null => null,
         },
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(Radii.card),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Padding(
@@ -2425,9 +2388,8 @@ class _StatusStrip extends StatelessWidget {
                       if (detail case final detail?)
                         Text(
                           detail,
-                          style: const TextStyle(
+                          style: AppType.secondary.copyWith(
                             color: Palette.mutedOnDark,
-                            fontSize: 15,
                           ),
                         ),
                     ],

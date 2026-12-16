@@ -34,11 +34,7 @@ abstract final class Palette {
   // Not checked yet: offline saves, a drink not yet recorded. Black text on
   // it, 11:1.
   static const amber = Color(0xfff5b83d);
-  static const warning = Color(0xff7a4100);
   // Tints still used by the result and Verify layouts.
-  static const successBg = Color(0xffddf4e7);
-  static const dangerBg = Color(0xffffe6e7);
-  static const warningBg = Color(0xfffff1dc);
 
   // Status dots, always on a dark pill.
   static const online = Color(0xff34c759);
@@ -48,11 +44,73 @@ abstract final class Palette {
   // Physical card colours: blue for staff, gold for managers. The gold is the
   // printed card's.
   static const staff = Color(0xff1f5fbf);
-  static const staffBg = Color(0xffeaf2ff);
-  static const staffInk = Color(0xff173d72);
   static const manager = Color(0xffd4a22a);
-  static const managerBg = Color(0xfffff4d6);
-  static const managerInk = Color(0xff6b4a00);
+}
+
+/// The only text sizes in the app. Colour and font come from the theme, so
+/// these can be used on any screen.
+abstract final class AppType {
+  /// Result headlines.
+  static const display = TextStyle(
+    fontSize: 40,
+    fontWeight: FontWeight.w700,
+    height: 1.1,
+  );
+
+  /// The guest's name.
+  static const name = TextStyle(
+    fontSize: 36,
+    fontWeight: FontWeight.w700,
+    height: 1.1,
+  );
+
+  /// Screen titles and large numbers.
+  static const title = TextStyle(
+    fontSize: 28,
+    fontWeight: FontWeight.w700,
+    height: 1.15,
+  );
+
+  /// Staff ID, the toast's name and result reasons.
+  static const subtitle = TextStyle(
+    fontSize: 22,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+  );
+
+  /// Short bold lines: row names, banners, the instruction.
+  static const label = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w600,
+    height: 1.3,
+  );
+
+  static const body = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w400,
+    height: 1.35,
+  );
+
+  /// Secondary text. Nothing in the app is smaller.
+  static const secondary = TextStyle(
+    fontSize: 15,
+    fontWeight: FontWeight.w400,
+    height: 1.35,
+  );
+
+  /// Buttons.
+  static const button = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+  );
+}
+
+/// The only corner radii in the app. Buttons are stadiums.
+abstract final class Radii {
+  static const sheet = 28.0;
+  static const card = 20.0;
+  static const banner = 14.0;
 }
 
 /// The app's light and dark themes. Screens set their colours from the
@@ -108,37 +166,20 @@ abstract final class AppTheme {
       outlineVariant: dark ? Palette.raisedFill : Palette.border,
     );
     final base = ThemeData(colorScheme: scheme).textTheme;
-    TextStyle style(
-      TextStyle? from,
-      double size,
-      FontWeight weight, [
-      double? height,
-    ]) => from!.copyWith(
-      fontSize: size,
-      fontWeight: weight,
-      height: height,
-      letterSpacing: 0,
-      color: foreground,
-    );
+    TextStyle style(TextStyle? from, TextStyle type) =>
+        from!.merge(type).copyWith(letterSpacing: 0, color: foreground);
     return ThemeData(
       colorScheme: scheme,
       scaffoldBackgroundColor: surface,
       textTheme: base.copyWith(
-        // Result headlines.
-        displaySmall: style(base.displaySmall, 40, FontWeight.w700, 1.1),
-        // The guest's name.
-        headlineMedium: style(base.headlineMedium, 36, FontWeight.w700, 1.1),
-        // Screen titles.
-        headlineSmall: style(base.headlineSmall, 28, FontWeight.w700, 1.15),
-        // Staff ID and the toast's name.
-        titleLarge: style(base.titleLarge, 22, FontWeight.w600, 1.2),
-        // Labels and the status line.
-        titleMedium: style(base.titleMedium, 17, FontWeight.w600, 1.3),
-        bodyLarge: style(base.bodyLarge, 17, FontWeight.w400, 1.35),
-        // Secondary text. Nothing in the app is smaller.
-        bodyMedium: style(base.bodyMedium, 15, FontWeight.w400, 1.35),
-        // Buttons.
-        labelLarge: style(base.labelLarge, 17, FontWeight.w600, 1.2),
+        displaySmall: style(base.displaySmall, AppType.display),
+        headlineMedium: style(base.headlineMedium, AppType.name),
+        headlineSmall: style(base.headlineSmall, AppType.title),
+        titleLarge: style(base.titleLarge, AppType.subtitle),
+        titleMedium: style(base.titleMedium, AppType.label),
+        bodyLarge: style(base.bodyLarge, AppType.body),
+        bodyMedium: style(base.bodyMedium, AppType.secondary),
+        labelLarge: style(base.labelLarge, AppType.button),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: foreground,
