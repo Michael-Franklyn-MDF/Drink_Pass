@@ -9,6 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  _frameLayoutTest(1);
+  _frameLayoutTest(2);
+
   testWidgets(
     'scanning opens confirmation and a successful drink shows a toast',
     (tester) async {
@@ -728,6 +731,67 @@ void main() {
     expect(synced.properties['scans'], 2);
   });
 }
+
+void _frameLayoutTest(double textScale) => testWidgets(
+  'the frame and torch stay clear of a full sheet at ${textScale * 100}% text',
+  (tester) async {
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(750, 1334);
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final store = _MemoryStore((
+      scope: sha256
+          .convert(
+            utf8.encode('https://example.invalid/functions/v1/\nkey'),
+          )
+          .toString(),
+      qr: 'q',
+      requestId: 'r',
+      served: null,
+    ));
+    late ValueChanged<String> scan;
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: _QueueBackend(store)..online = true,
+        scannerBuilder: (_, scanned) {
+          scan = scanned;
+          return const SizedBox.expand();
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    scan('first');
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    scan('second');
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('2 guests not checked yet'), findsOneWidget);
+    expect(find.text('Check last drink', skipOffstage: false), findsOneWidget);
+
+    final status = tester.getRect(
+      find.text('Last drink not confirmed · 2 waiting'),
+    );
+    final frame = tester.getRect(find.byKey(const ValueKey('scan-frame')));
+    final torch = tester.getRect(find.byKey(const ValueKey('torch-slot')));
+    final sheet = tester.getRect(find.byKey(const ValueKey('scanner-sheet')));
+    // Full size at normal text. With very large text on a small phone the
+    // frame gives a little room to the sheet, but stays square and whole.
+    expect(frame.width, closeTo(frame.height, 0.01));
+    if (textScale == 1) {
+      expect(frame.size, const Size(224, 224));
+    } else {
+      expect(frame.width, greaterThanOrEqualTo(180));
+    }
+    expect(frame.top, greaterThan(status.bottom));
+    expect(torch.top, greaterThanOrEqualTo(frame.bottom));
+    expect(sheet.top, greaterThanOrEqualTo(torch.bottom));
+    expect(sheet.bottom, lessThanOrEqualTo(667));
+    expect(tester.takeException(), isNull);
+  },
+);
 
 class _QueueBackend extends LiveBackend {
   _QueueBackend(ConfirmationStore store)
