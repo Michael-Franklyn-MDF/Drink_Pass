@@ -1192,9 +1192,7 @@ body:has(.dialog[open]) {
   font-size: 13px;
 }
 
-.overview-tile-butter { background: var(--tint); }
-.overview-tile-butter h2,
-.overview-tile-butter .overview-detail { color: var(--muted-strong); }
+.overview-tile-butter { background: var(--surface); }
 
 .overview-ring-tile { display: flex; align-items: center; gap: 16px; }
 
