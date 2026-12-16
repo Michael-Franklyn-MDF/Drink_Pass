@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 const _channel = MethodChannel('com.drinkpass.bartender/launch');
 final _mark = find.byKey(const ValueKey('launch-mark'));
 final _wordmark = find.byKey(const ValueKey('launch-wordmark'));
-final _scanner = find.text('Scan a card');
+final _scanner = find.text('Hold the QR code inside the frame');
 
 Future<LaunchArtwork> _loadArtwork(WidgetTester tester) async =>
     (await tester.runAsync(LaunchArtwork.load))!;

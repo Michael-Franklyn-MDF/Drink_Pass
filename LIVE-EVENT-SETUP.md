@@ -97,7 +97,7 @@ Every imported guest gets a signed QR card automatically. Staff cards are **blue
 
 **Check:**
 - [ ] Every guest has exactly one printed card, in the right colour.
-- [ ] Scan 5–10 printed cards with a registered phone (section 6). Each should show the right guest. Tap **Scan another card**, **not** Confirm drink.
+- [ ] Scan 5–10 printed cards with a registered phone (section 6). Each should show the right guest. Tap **Cancel**, **not** Confirm drink.
 
 **Lost or damaged card:** in Admin open the guest → **Manage QR** → **Regenerate QR**. The old card stops working straight away, and the guest keeps their remaining drinks and order history. Print the new QR from **Download QR**.
 
@@ -140,14 +140,14 @@ flutter run --release -d DEVICE_ID --dart-define-from-file="$HOME/DrinkPass-priv
 
 ### 6c. Check the phone
 
-1. Open the app. Allow camera access when asked. The camera view appears, with a grey **Ready** strip at the top.
-2. Scan a real guest card. It should show **Verify guest** with the right name, and the strip should turn green: **Online**.
-3. Tap **Scan another card**. Don't confirm a drink on a real guest.
+1. Open the app. Allow camera access when asked. The camera view appears, with a grey **Connection not checked yet** strip at the top.
+2. Scan a real guest card. It should show the guest's name and card colour, and the strip should turn green: **Online**.
+3. Tap **Cancel**. Don't confirm a drink on a real guest.
 
 | You see | Meaning |
 | --- | --- |
-| **Online** + Verify guest | Working |
-| **This device is not registered** | The SQL from 6a wasn't run, or the app was built with a different file. Re-run 6a's SQL, or rebuild with the right file. |
+| **Online** + the guest's name | Working |
+| **This phone isn't registered** | The SQL from 6a wasn't run, or the app was built with a different file. Re-run 6a's SQL, or rebuild with the right file. |
 | **Offline** | No network on the phone. Check Wi-Fi or mobile data. |
 | **Camera unavailable** | Camera permission is off. Allow it in Android Settings → Apps, then tap **Try again**. |
 
@@ -177,17 +177,17 @@ The event phones are registered to the **real** event. They can look up its card
 
 **On the event phones (lookups only):**
 
-- [ ] **Camera:** printed cards scan quickly under the bar's actual lighting. Tap **Scan another card** each time.
+- [ ] **Camera:** printed cards scan quickly under the bar's actual lighting. Tap **Cancel** each time.
 - [ ] **Network:** every phone shows **Online** at its bar position.
 - [ ] **Offline queue:**
-  1. Turn off Wi-Fi and data, then scan a card. The strip shows **Offline · 1 waiting**.
+  1. Turn off Wi-Fi and data, then scan a card. The strip shows **Offline · 1 not checked**.
   2. Turn the network back on and leave the app open without tapping anything. Within 30 seconds it should retry by itself, and the strip should show **Online · 1 waiting**.
-  3. Tap the strip: the guest shows as "Ready to verify". Tap **Dismiss**. Don't confirm.
+  3. Tap the strip: the guest's name shows with a **Verify** button. Tap **Remove**. Don't confirm.
 
 **On the rehearsal phones (confirms test drinks):**
 
-- [ ] **Cooldown across bars:** confirm a drink for a test guest on one phone. Scan the same card on the second phone straight away: it must say **Please wait five minutes between drinks**. Admin (rehearsal event) shows one drink.
-- [ ] **Recovery:** start a confirmation and close the app before the result appears. Reopen it and tap **Recover confirmation**. It shows whether the drink was recorded. Admin shows only one drink.
+- [ ] **Cooldown across bars:** confirm a drink for a test guest on one phone. Scan the same card on the second phone straight away: it must say **Don't serve — Last drink was less than 5 minutes ago.** Admin (rehearsal event) shows one drink.
+- [ ] **Recovery:** start a confirmation and close the app before the result appears. Reopen it and tap **Check last drink**. It shows whether the drink was recorded. Admin shows only one drink.
 
 **Both:**
 
@@ -210,13 +210,13 @@ The event phones are registered to the **real** event. They can look up its card
 > 1. **Scan** the guest's card inside the frame.
 > 2. **Check the person** matches the name (and Staff ID if needed).
 > 3. Tap **Confirm drink**.
-> 4. **Green "Drink recorded"** → serve the drink. Tap **Scan next**.
-> 5. **Red** → **do not serve.** The screen says why (no drinks left, wait five minutes, card not valid).
-> 6. **Amber "No connection"** → do not serve yet. Tap **Try again**.
+> 4. **Green "Drink recorded"** → serve the drink. The camera is ready for the next card.
+> 5. **Red "Don't serve"** → **do not serve.** The screen says why (no drinks left, last drink less than 5 minutes ago, card not valid).
+> 6. **Amber "Not checked yet"** → do not serve yet. Tap **Try again**, or **Scan next** to move on.
 >
-> **Strip says Offline:** keep scanning. Cards are saved as "waiting". When it says Online again, tap the strip → **Verify guest** → **Confirm drink** for each. **Never serve from a saved scan alone.** Wait for green.
+> **Strip says Offline:** keep scanning. Cards are saved as "not checked yet". When it says Online again, tap **Waiting guests** → **Verify** → **Confirm drink** for each. **Never serve from a saved scan alone.** Wait for green.
 >
-> **"Recover confirmation" appears:** tap it before anything else. If it shows green, check whether that guest already got their drink before serving.
+> **"Last drink not confirmed" appears:** tap **Check last drink** before anything else. If it shows green, check whether that guest already got their drink before serving.
 >
 > **Card not recognised or lost:** send the guest to the Admin desk.
 
@@ -238,16 +238,16 @@ The event phones are registered to the **real** event. They can look up its card
    - Destroy leftover printed cards.
 5. **Review:** note anything that went wrong or was slow, while it is fresh.
 
-**Check:** every phone shows as inactive (or a scan says **This device is not registered**), and the reports are saved.
+**Check:** every phone shows as inactive (or a scan says **This phone isn't registered**), and the reports are saved.
 
 ## Quick troubleshooting
 
 | Problem | Fix |
 | --- | --- |
-| Scan says **Card not recognized** | Wrong event's card, an old card that was regenerated, or a damaged print. Look the guest up in Admin → **Manage QR**. |
-| **This pass is no longer valid** | The card was regenerated. Use the newest QR. |
-| **No drinks left** | The guest has used their allowance. Admin shows their history in **Orders**. |
-| Strip stays **Offline** | Check the phone's network. Scans are saved. Tap the strip → **Sync now** when back online. |
-| **This device is not registered** | The phone was revoked, or built with the wrong key file. See section 6c. |
+| Scan says **This card isn't recognised** | Wrong event's card, an old card that was regenerated, or a damaged print. Look the guest up in Admin → **Manage QR**. |
+| **This card has been cancelled** | The card was regenerated. Use the newest QR. |
+| **No drinks left on this card** | The guest has used their allowance. Admin shows their history in **Orders**. |
+| Strip stays **Offline** | Check the phone's network. Scans are saved. Tap the strip → **Check now** when back online. |
+| **This phone isn't registered** | The phone was revoked, or built with the wrong key file. See section 6c. |
 | Import says "Check guest details on row N" | Nothing was imported. That row has a blank name, Staff ID or department, a guest type other than staff or manager, or an invalid allowance. Fix it and import again. |
 | `register-device` says a label is already in use | That label is active on another phone. Use a new label, or `replace-device`. |

@@ -5,6 +5,9 @@ import 'dart:math';
 import 'dart:ui' show lerpDouble;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,7 +17,6 @@ import 'confirmation_store.dart';
 import 'analytics.dart';
 import 'app_button.dart';
 import 'launch_gate.dart';
-import 'launch_palette.dart';
 import 'theme.dart';
 
 export 'confirmation_store.dart' show ServedDrink;
@@ -76,8 +78,30 @@ class GuestCard {
 
 class CardFailure implements Exception {
   const CardFailure(this.reason, {this.retryable = false});
+
+  /// Fixed text that analytics and the scan queue use as a key.
   final String reason;
   final bool retryable;
+
+  /// What the bartender reads on the result screen.
+  String get said => switch (reason) {
+    'Please wait five minutes between drinks' =>
+      'Last drink was less than 5 minutes ago.',
+    'This pass has expired' => 'This card has expired.',
+    'This pass is no longer valid' => 'This card has been cancelled.',
+    'No drinks left' => 'No drinks left on this card.',
+    'This drink was already confirmed' => 'This drink was already recorded.',
+    'This device is not registered' =>
+      "This phone isn't registered. Contact the technical operator.",
+    'Card not recognized' => "This card isn't recognised.",
+    'Recover the previous confirmation first.' =>
+      'Last drink not confirmed. Check it before serving anyone else.',
+    'No connection' || 'Connection interrupted. Try again.' => 'No connection.',
+    'Service unavailable. Try again.' ||
+    'Confirmation outcome is unavailable. Try again.' =>
+      "The service didn't answer.",
+    _ => reason,
+  };
 }
 
 abstract interface class BartenderBackend {
@@ -448,10 +472,7 @@ class DrinkPassApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: brandCharcoal),
-      scaffoldBackgroundColor: launchBackground,
-    ),
+    theme: AppTheme.light,
     home: switch (launchArtwork) {
       final artwork? => LaunchGate(artwork: artwork, destination: _scanner),
       null => Builder(builder: _scanner),
@@ -475,7 +496,22 @@ class _Bartender extends StatefulWidget {
 
 class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   bool _working = false;
+
+  /// Counts runs, so a cancelled one can't change the screen when it ends.
+  int _runId = 0;
+
+  /// A card lookup is running. The camera stays on screen with the progress
+  /// over it, and the lookup can be cancelled after [cancelAfter].
+  bool _lookingUp = false;
+  bool _canCancel = false;
+  Timer? _cancelTimer;
+  static const cancelAfter = Duration(seconds: 3);
   int _cameraAttempt = 0;
+
+  /// Where the scan frame is on screen, so the camera reads codes only
+  /// inside it and the torch sits just below it.
+  final _frameRect = ValueNotifier<Rect?>(null);
+  final _torchRect = ValueNotifier<Rect?>(null);
   bool _cameraFailed = false;
   String _workingLabel = '';
   String? _lastScanned;
@@ -490,8 +526,6 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   ScanQueue _queue = const ScanQueue();
   final _queueResults = <QueuedScan, ({GuestCard? card, String? refusal})>{};
   bool _showQueue = false;
-  bool _savedScan = false;
-  bool _alreadySaved = false;
   // The camera reads a card many times a second. A saved card that stays in
   // view is ignored until it has been out of view for [holdFor].
   ({String qr, DateTime seen})? _heldCard;
@@ -503,17 +537,19 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   int _foregroundSession = 0;
   Timer? _syncTimer;
 
-  // A successful drink shows as a toast over the next screen.
-  ({ServedDrink served, int? drinksLeft})? _toast;
+  // A recorded drink, or a scan saved without a check, shows as a toast over
+  // the next screen.
+  _ToastMessage? _toast;
   int _toastId = 0;
   Timer? _toastTimer;
   static const toastFor = Duration(seconds: 4);
+  static const savedToastFor = Duration(seconds: 3);
   // The app only learns the network is back by trying a request, so retry
   // saved scans often. With nothing saved, a tick makes no request.
   static const syncEvery = Duration(seconds: 30);
   ({String guest, DateTime time})? _lastDrink;
 
-  // Time the bartender spends on the Verify guest screen.
+  // Time the bartender spends on the Verify screen.
   final _verifyTimer = Stopwatch();
 
   void _track(String event, [Map<String, Object> properties = const {}]) =>
@@ -544,6 +580,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
     _toastTimer?.cancel();
+    _cancelTimer?.cancel();
+    _frameRect.dispose();
+    _torchRect.dispose();
     super.dispose();
   }
 
@@ -656,27 +695,60 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   Future<void> _run(
     Future<void> Function() action, {
     String label = 'Please wait…',
+    bool lookup = false,
   }) async {
     if (_working) return;
+    final run = ++_runId;
     setState(() {
       _working = true;
       _workingLabel = label;
+      _lookingUp = lookup;
+      _canCancel = false;
       _refusal = null;
       _retry = null;
     });
+    _cancelTimer?.cancel();
+    if (lookup) {
+      _cancelTimer = Timer(cancelAfter, () {
+        if (mounted && run == _runId) setState(() => _canCancel = true);
+      });
+    }
     try {
       await action();
     } on CardFailure catch (failure) {
-      if (!mounted) return;
+      if (!mounted || run != _runId) return;
       // Apple's error haptic for "do not serve".
       if (!failure.retryable) HapticFeedback.errorNotification();
       setState(() {
         _refusal = failure;
-        _retry = failure.retryable ? () => _run(action, label: label) : null;
+        _retry = failure.retryable
+            ? () => _run(action, label: label, lookup: lookup)
+            : null;
       });
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (run == _runId) {
+        _cancelTimer?.cancel();
+        if (mounted) {
+          setState(() {
+            _working = false;
+            _lookingUp = false;
+          });
+        }
+      }
     }
+  }
+
+  /// Drops a slow lookup. Whatever it returns later is ignored, and the
+  /// camera is ready for the next card.
+  void _cancelLookup() {
+    if (!_lookingUp) return;
+    _track('card_check_cancelled', {});
+    _cancelTimer?.cancel();
+    setState(() {
+      _runId++;
+      _working = false;
+      _lookingUp = false;
+    });
   }
 
   Future<void> _scan(String qr) async {
@@ -692,19 +764,18 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           time.difference(held.seen) < holdFor) {
         return;
       }
-      HapticFeedback.heavyImpact();
       _track('scan_already_saved', {'queue_size': _queue.scans.length});
       setState(() {
         _lastScanned = qr;
-        _savedScan = true;
-        _alreadySaved = true;
         _refusal = null;
         _retry = null;
       });
+      _showSaved(already: true);
       return;
     }
     _lastScanned = qr;
-    return _run(() async {
+    return _run(lookup: true, () async {
+      final run = _runId;
       final live = _live;
       if (live != null &&
           (_offline ||
@@ -723,8 +794,11 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         return;
       }
       final timer = Stopwatch()..start();
+      var noDrinksLeft = false;
       try {
         final found = await widget.backend.lookup(qr);
+        // Cancelled while waiting: drop the answer.
+        if (run != _runId) return;
         _track('card_checked', {
           'result': 'ok',
           'duration_ms': timer.elapsedMilliseconds,
@@ -739,7 +813,11 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
               ..reset()
               ..start();
           });
+        // No Verify screen with a dead Confirm button: a card with no drinks
+        // left is a refusal like any other.
+        if (found.drinksLeft == 0) noDrinksLeft = true;
       } on CardFailure catch (failure) {
+        if (run != _runId) return;
         _track('card_checked', {
           'result': failure.retryable ? 'offline' : 'refused',
           'reason': failure.reason,
@@ -749,6 +827,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         if (mounted) setState(() => _offline = true);
         await _saveScan(live, qr, time, reason: 'offline');
       }
+      if (noDrinksLeft) throw const CardFailure('No drinks left');
     }, label: 'Checking card…');
   }
 
@@ -763,14 +842,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       'reason': reason,
       'queue_size': queue.scans.length,
     });
-    if (mounted)
-      setState(() {
-        _queue = queue;
-        _savedScan = queue.scans.any((scan) => scan.qr == qr);
-        _alreadySaved = false;
-        _heldCard = (qr: qr, seen: DateTime.now());
-        _showQueue = false;
-      });
+    if (!mounted) return;
+    setState(() {
+      _queue = queue;
+      _heldCard = (qr: qr, seen: DateTime.now());
+      _showQueue = false;
+    });
+    if (queue.scans.any((scan) => scan.qr == qr)) _showSaved(already: false);
   }
 
   Future<void> _confirm() => _run(() async {
@@ -812,7 +890,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     } finally {
       if (live != null) await _refreshQueueAndConfirmation(live);
     }
-  }, label: 'Recording drink…');
+  }, label: "Recording drink — don't serve yet");
 
   Future<void> _refreshQueueAndConfirmation(LiveBackend live) async {
     final session = await live.readSession();
@@ -868,7 +946,21 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _toastTimer = Timer(toastFor, _hideToast);
     setState(() {
       _lastDrink = (guest: served.guest, time: served.time);
-      _toast = (served: served, drinksLeft: drinksLeft);
+      _toast = _DrinkRecorded(served, drinksLeft);
+      _toastId++;
+    });
+  }
+
+  /// Amber: the scan is waiting, so the guest must not be served yet.
+  void _showSaved({required bool already}) {
+    // A card scanned again on purpose gets a firmer tap than a new save.
+    already
+        ? HapticFeedback.heavyImpact()
+        : HapticFeedback.warningNotification();
+    _toastTimer?.cancel();
+    _toastTimer = Timer(savedToastFor, _hideToast);
+    setState(() {
+      _toast = _ScanSaved(already: already);
       _toastId++;
     });
   }
@@ -884,18 +976,20 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _served = null;
     _refusal = null;
     _retry = null;
-    _savedScan = false;
-    _alreadySaved = false;
     _recovering = false;
   });
 
-  void _showGuest(QueuedScan scan, GuestCard card) => setState(() {
-    _qr = scan.qr;
-    _card = card;
-    _verifyTimer
-      ..reset()
-      ..start();
-  });
+  void _showGuest(QueuedScan scan, GuestCard card) {
+    if (card.drinksLeft == 0) HapticFeedback.errorNotification();
+    setState(() {
+      _qr = scan.qr;
+      _card = card;
+      if (card.drinksLeft == 0) _refusal = const CardFailure('No drinks left');
+      _verifyTimer
+        ..reset()
+        ..start();
+    });
+  }
 
   Future<void> _dismiss(LiveBackend live, QueuedScan scan) => _run(() async {
     final queue = await live.dismissScan(scan);
@@ -961,10 +1055,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                           ),
                         ),
                   child: switch (_toast) {
-                    final toast? => _SuccessToast(
+                    final toast? => _Toast(
                       key: ValueKey(_toastId),
-                      served: toast.served,
-                      drinksLeft: toast.drinksLeft,
+                      message: toast,
                       onDismiss: _hideToast,
                     ),
                     null => const SizedBox.shrink(),
@@ -979,19 +1072,32 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   }
 
   Widget _screen(BuildContext context) {
+    if (_working && _lookingUp) return _scannerScreen(context);
     if (_working) {
-      return Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 16,
-            children: [
-              const CircularProgressIndicator(color: Palette.ink),
-              Text(
-                _workingLabel,
-                style: const TextStyle(fontSize: 17, color: Palette.muted),
+      // Dark like the scanner it replaces, so the scan loop doesn't flash
+      // white.
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Theme(
+          data: AppTheme.dark,
+          child: Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 16,
+                children: [
+                  const CircularProgressIndicator(),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _workingLabel,
+                      textAlign: TextAlign.center,
+                      style: AppType.label.copyWith(color: Palette.white),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       );
@@ -1006,136 +1112,239 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   // every guest without an extra tap.
   Widget _scannerScreen(BuildContext context) {
     final live = _live;
+    // The sheet shows only when there is something to act on.
+    final showSheet =
+        (live != null && (_pendingConfirmation || _queue.scans.isNotEmpty)) ||
+        widget.backend is DemoBackend;
     // Light status bar icons over the dark camera screen.
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
-      child: Scaffold(
-        backgroundColor: brandCharcoal,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            _ScannerView(
-              builder: widget.scannerBuilder ?? _camera,
-              onScanned: _scan,
-              ignoreQr: _lastScanned,
-            ),
-            IgnorePointer(
-              child: Center(
-                child: SvgPicture.asset('assets/scanner-guide.svg'),
+      child: Theme(
+        data: AppTheme.dark,
+        child: Scaffold(
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              _ScannerView(
+                builder: widget.scannerBuilder ?? _camera,
+                onScanned: _scan,
+                ignoreQr: _lastScanned,
               ),
-            ),
-            // Keeps the white header readable over a bright camera feed.
-            const IgnorePointer(
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xb3000000), Color(0x00000000)],
-                    ),
-                  ),
-                  child: SizedBox(height: 220, width: double.infinity),
-                ),
-              ),
-            ),
-            Align(
-              alignment: Alignment.topCenter,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
-                  // The toast covers this area, so it fades out while one shows
-                  // rather than peeking out underneath it.
-                  child: AnimatedOpacity(
-                    opacity: _toast == null ? 1 : 0,
-                    duration: const Duration(milliseconds: 200),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const _Header(color: Colors.white),
-                        const SizedBox(height: 12),
-                        _statusStrip(opensQueue: true),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            // A floating card, inset from the edges, so the camera shows
-            // around it.
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: SafeArea(
-                top: false,
-                minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: launchBackground,
-                    borderRadius: BorderRadius.circular(28),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x40000000),
-                        blurRadius: 24,
-                        offset: Offset(0, 8),
+              // Keeps the white header readable over a bright camera feed.
+              const IgnorePointer(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xb3000000), Color(0x00000000)],
                       ),
-                    ],
+                    ),
+                    child: SizedBox(height: 220, width: double.infinity),
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'Scan a card',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 28,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text('Place the QR code inside the frame.'),
-                        if (_savedScan)
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              _alreadySaved
-                                  ? 'Already saved. This guest is waiting to sync.'
-                                  : 'Saved for sync. Wait for confirmation before serving.',
+                ),
+              ),
+              // Status at the top, the sheet at the bottom, and the frame
+              // and torch in the space between, so the sheet never covers
+              // them.
+              // The camera needs most of a small screen, so text over it
+              // grows to 150% at most. Every other screen follows the
+              // phone's full text size.
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.5,
+                child: CustomMultiChildLayout(
+                  delegate: _ScannerLayout(),
+                  children: [
+                    LayoutId(
+                      id: _ScannerSlot.top,
+                      child: SafeArea(
+                        bottom: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+                          // The toast covers this area, so it fades out while
+                          // one shows rather than peeking out underneath it.
+                          child: AnimatedOpacity(
+                            opacity: _toast == null ? 1 : 0,
+                            duration: const Duration(milliseconds: 200),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [_statusStrip(opensQueue: true)],
                             ),
                           ),
-                        if (live != null && _pendingConfirmation)
-                          _recoveryAction(live),
-                        // The status strip also opens the queue, so this only
-                        // shows when scans are waiting.
-                        if (live != null && _queue.scans.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: AppButton(
-                              onPressed: () =>
-                                  setState(() => _showQueue = true),
-                              child: Text(
-                                'Scan queue (${_queue.scans.length})',
+                        ),
+                      ),
+                    ),
+                    LayoutId(
+                      id: _ScannerSlot.frame,
+                      child: IgnorePointer(
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _ReportRect(
+                                  onRect: (rect) {
+                                    if (_frameRect.value != rect) {
+                                      _frameRect.value = rect;
+                                    }
+                                  },
+                                  child: SvgPicture.asset(
+                                    'assets/scanner-guide.svg',
+                                    key: const ValueKey('scan-frame'),
+                                    width: _ScannerLayout.frameSize,
+                                    height: _ScannerLayout.frameSize,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                ConstrainedBox(
+                                  // Wraps rather than widening the column,
+                                  // which would shrink the frame.
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 300,
+                                  ),
+                                  child: Text(
+                                    'Hold the QR code inside the frame',
+                                    textAlign: TextAlign.center,
+                                    style: AppType.label.copyWith(
+                                      color: Colors.white,
+                                      shadows: [
+                                        Shadow(
+                                          color: Color(0xcc000000),
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: _ScannerLayout.torchGap),
+                                // The camera draws the torch button here.
+                                _ReportRect(
+                                  onRect: (rect) {
+                                    if (_torchRect.value != rect)
+                                      _torchRect.value = rect;
+                                  },
+                                  child: const SizedBox(
+                                    key: ValueKey('torch-slot'),
+                                    height: _ScannerLayout.torchHeight,
+                                    width: 140,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (showSheet)
+                      LayoutId(
+                        id: _ScannerSlot.sheet,
+                        // A floating card, inset from the edges, so the camera
+                        // shows around it.
+                        child: SafeArea(
+                          top: false,
+                          minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          child: DecoratedBox(
+                            key: const ValueKey('scanner-sheet'),
+                            decoration: BoxDecoration(
+                              color: Palette.raised,
+                              borderRadius: BorderRadius.circular(Radii.sheet),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x40000000),
+                                  blurRadius: 24,
+                                  offset: Offset(0, 8),
+                                ),
+                              ],
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(Radii.sheet),
+                              // Scrolls when there is more than fits above it.
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(20),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    // Anything waiting on the bartender comes
+                                    // first.
+                                    if (live != null &&
+                                        _pendingConfirmation) ...[
+                                      _recoveryAction(live),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    if (live != null &&
+                                        _queue.scans.isNotEmpty) ...[
+                                      _waitingBanner(),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    if (widget.backend is DemoBackend)
+                                      AppButton(
+                                        onPressed: () =>
+                                            _scan(DemoBackend.staffCard),
+                                        child: const Text('Use sample card'),
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        if (widget.backend is DemoBackend)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: AppButton(
-                              onPressed: () => _scan(DemoBackend.staffCard),
-                              child: const Text('Use sample card'),
-                            ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              // A lookup shows over the camera instead of replacing it, so
+              // the camera doesn't restart for every card.
+              if (_lookingUp)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: const Color(0xb3000000),
+                    child: SafeArea(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 16,
+                            children: [
+                              const CircularProgressIndicator(),
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _workingLabel,
+                                  textAlign: TextAlign.center,
+                                  style: AppType.label.copyWith(
+                                    color: Palette.white,
+                                  ),
+                                ),
+                              ),
+                              // A slow network can take 30 s or more, so
+                              // the bartender can give up and scan again.
+                              Visibility(
+                                visible: _canCancel,
+                                maintainSize: true,
+                                maintainAnimation: true,
+                                maintainState: true,
+                                child: AppButton(
+                                  expand: false,
+                                  onPressed: _cancelLookup,
+                                  child: const Text('Cancel'),
+                                ),
+                              ),
+                            ],
                           ),
-                      ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1148,14 +1357,21 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     if (live == null) {
       status = (label: 'Demo · drinks are simulated', dot: Palette.subtle);
     } else {
-      final suffix = waiting == 0 ? '' : ' · $waiting waiting';
-      status = _syncing
+      final unchecked = _uncheckedCount;
+      final suffix = waiting == 0
+          ? ''
+          : unchecked == 0
+          ? ' · $waiting waiting'
+          : ' · $unchecked not checked';
+      status = _pendingConfirmation
+          ? (label: 'Last drink not confirmed$suffix', dot: Palette.amber)
+          : _syncing
           ? (label: 'Syncing…$suffix', dot: Palette.syncing)
           : _offline || live.reachable.value == false
           ? (label: 'Offline$suffix', dot: Palette.offline)
           : live.reachable.value == true
           ? (label: 'Online$suffix', dot: Palette.online)
-          : (label: 'Ready$suffix', dot: Palette.subtle);
+          : (label: 'Connection not checked yet$suffix', dot: Palette.subtle);
     }
     final localizations = MaterialLocalizations.of(context);
     return _StatusStrip(
@@ -1175,87 +1391,159 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   }
 
   // Full width and 52 tall, like the other buttons on the scanner card.
-  Widget _recoveryAction(LiveBackend live) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const Text(
-        'Resolve the previous confirmation before confirming another drink.',
-      ),
-      const SizedBox(height: 12),
-      AppButton(
-        onPressed: () => _recover(live),
-        child: const Text('Recover confirmation'),
-      ),
-    ],
+  /// A drink whose confirmation never came back blocks every other drink,
+  /// so it is the loudest thing wherever it shows.
+  Widget _recoveryAction(LiveBackend live) => Theme(
+    data: AppTheme.field(Palette.amber),
+    child: Builder(
+      builder: (context) {
+        final text = Theme.of(context).textTheme;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: Palette.amber,
+            borderRadius: BorderRadius.circular(Radii.card),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  spacing: 10,
+                  children: [
+                    const Icon(Icons.sync_problem, color: Palette.black),
+                    Expanded(
+                      child: Text(
+                        'Last drink not confirmed',
+                        style: text.titleLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Check it before serving anyone else.',
+                  style: text.bodyLarge,
+                ),
+                const SizedBox(height: 12),
+                AppButton(
+                  tone: AppButtonTone.inverse,
+                  onPressed: () => _recover(live),
+                  child: const Text('Check last drink'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
   );
 
-  Widget _queueScreen(BuildContext context, LiveBackend live) {
-    final localization = MaterialLocalizations.of(context);
-    String formatTime(DateTime time) =>
-        '${localization.formatShortDate(time)} · '
-        '${localization.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
-    final lastSync = _queue.lastSync;
-    return _Page(
-      status: _statusStrip(),
-      heading: 'Scan queue (${_queue.scans.length})',
-      body: [
-        Text(
-          lastSync == null
-              ? 'No successful sync yet'
-              : 'Last successful sync: ${formatTime(lastSync)}',
-        ),
-        if (_syncing) const LinearProgressIndicator(),
-        if (_syncError case final error?)
-          Semantics(liveRegion: true, child: Text(error)),
-        if (_pendingConfirmation) _recoveryAction(live),
-        for (final scan in _queue.scans)
-          Card(
+  /// Scans saved while offline. Opens the queue.
+  Widget _waitingBanner() {
+    final waiting = _queue.scans.length;
+    final unchecked = _uncheckedCount;
+    final label = unchecked == 0
+        ? (waiting == 1 ? '1 waiting guest' : '$waiting waiting guests')
+        : unchecked == 1
+        ? '1 guest not checked yet'
+        : '$unchecked guests not checked yet';
+    return Semantics(
+      button: true,
+      child: Material(
+        color: Palette.amber,
+        borderRadius: BorderRadius.circular(Radii.banner),
+        child: InkWell(
+          onTap: () => setState(() => _showQueue = true),
+          borderRadius: BorderRadius.circular(Radii.banner),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
             child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+              child: Row(
+                spacing: 10,
                 children: [
-                  Text('Scanned ${formatTime(scan.time)}'),
-                  if (_queueResults[scan]?.card case final card?)
-                    Text(
-                      card.drinksLeft == 0
-                          ? '${card.name} · No drinks left'
-                          : '${card.name} · Ready to verify',
-                    )
-                  else
-                    Text(_queueResults[scan]?.refusal ?? 'Waiting for sync'),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (_queueResults[scan]?.card case final card?)
-                        AppButton(
-                          height: 44,
-                          expand: false,
-                          onPressed: _pendingConfirmation
-                              ? null
-                              : () => _showGuest(scan, card),
-                          child: const Text('Verify guest'),
-                        ),
-                      AppButton(
-                        height: 44,
-                        expand: false,
-                        onPressed: () => _dismiss(live, scan),
-                        child: const Text('Dismiss'),
+                  const Icon(Icons.schedule, color: Palette.black),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: AppType.label.copyWith(
+                        color: Palette.black,
+                        fontWeight: FontWeight.w700,
                       ),
-                    ],
+                    ),
                   ),
+                  const Icon(Icons.chevron_right, color: Palette.black),
                 ],
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _queueScreen(BuildContext context, LiveBackend live) {
+    final localization = MaterialLocalizations.of(context);
+    final now = DateTime.now();
+    // A one-night event needs only the time, and how long the guest has
+    // been waiting.
+    String when(DateTime time) {
+      final clock = localization.formatTimeOfDay(TimeOfDay.fromDateTime(time));
+      final minutes = now.difference(time).inMinutes;
+      return minutes < 1 ? '$clock · just now' : '$clock · $minutes min ago';
+    }
+
+    final lastSync = _queue.lastSync;
+    final unchecked = _uncheckedCount;
+    return _Page(
+      status: _statusStrip(),
+      heading: 'Waiting guests (${_queue.scans.length})',
+      body: [
+        Text(
+          lastSync == null
+              ? 'Not checked with the service yet'
+              : 'Last checked ${when(lastSync)}',
+          style: const TextStyle(color: Palette.muted),
+        ),
+        const SizedBox(height: 16),
+        if (_syncing) ...[
+          const LinearProgressIndicator(),
+          const SizedBox(height: 12),
+        ],
+        if (_syncError case final error?) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              CardFailure(error).said,
+              style: const TextStyle(color: Palette.danger),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (_pendingConfirmation) ...[
+          _recoveryAction(live),
+          const SizedBox(height: 12),
+        ],
+        for (final (index, scan) in _queue.scans.indexed) ...[
+          _QueueRow(
+            number: index + 1,
+            when: when(scan.time),
+            result: _queueResults[scan],
+            onVerify: _pendingConfirmation
+                ? null
+                : (card) => _showGuest(scan, card),
+            onRemove: () => _dismiss(live, scan),
+          ),
+          const SizedBox(height: 12),
+        ],
       ],
       actions: [
         AppButton(
-          tone: AppButtonTone.filled,
+          // The main action only while some guests are still unchecked.
+          tone: unchecked > 0 ? AppButtonTone.primary : AppButtonTone.secondary,
           onPressed: _syncing || _queue.scans.isEmpty ? null : _syncQueue,
-          child: const Text('Sync now'),
+          child: const Text('Check now'),
         ),
         const SizedBox(height: 10),
         AppButton(
@@ -1266,17 +1554,21 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     );
   }
 
+  /// Saved scans the service has not looked at yet.
+  int get _uncheckedCount =>
+      _queue.scans.where((scan) => _queueResults[scan] == null).length;
+
   Widget _camera(BuildContext context, ValueChanged<String> onScanned) {
     return _CameraView(
       key: ValueKey(_cameraAttempt),
-      builder: (context, controller) => LayoutBuilder(
-        builder: (context, size) => MobileScanner(
+      torch: _torchRect,
+      builder: (context, controller) => ValueListenableBuilder(
+        valueListenable: _frameRect,
+        builder: (context, frame, _) => MobileScanner(
           controller: controller,
-          scanWindow: Rect.fromCenter(
-            center: Offset(size.maxWidth / 2, size.maxHeight / 2),
-            width: 213,
-            height: 224,
-          ),
+          // The camera fills the screen, so the frame's screen position is
+          // its position in the camera view.
+          scanWindow: frame,
           onDetect: (capture) {
             for (final barcode in capture.barcodes) {
               final raw = barcode.rawValue;
@@ -1324,258 +1616,243 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   Widget _confirmScreen(GuestCard card) {
     final drinksLeft = card.drinksLeft;
-    final exhausted = drinksLeft == 0;
-    final accent = card.isManager ? Palette.manager : Palette.staff;
-    final accentBg = card.isManager ? Palette.managerBg : Palette.staffBg;
-    final accentInk = card.isManager ? Palette.managerInk : Palette.staffInk;
+    // The band is the colour of the printed card, so the bartender can match
+    // it at arm's length. Text colours follow the colour rules.
+    final (band, bandInk, bandLabel) = card.isManager
+        ? (Palette.manager, Palette.black, 'MANAGER · GOLD CARD')
+        : (Palette.staff, Palette.white, 'STAFF · BLUE CARD');
 
-    return _Page(
-      status: _statusStrip(),
-      heading: 'Verify guest',
-      body: [
-        const Text(
-          'Check these details before serving.',
-          style: TextStyle(fontSize: 16, color: Palette.muted),
-        ),
-        const SizedBox(height: 20),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: Palette.surface,
-            border: Border.all(color: Palette.border),
-            borderRadius: BorderRadius.circular(20),
+    return Theme(
+      data: AppTheme.dark,
+      child: _Page(
+        status: _statusStrip(),
+        body: [
+          Text(
+            'Match the name and card colour to the card in hand.',
+            style: AppType.secondary.copyWith(color: Palette.mutedOnDark),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(19),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // The band matches the colour of the printed card.
-                ColoredBox(color: accent, child: const SizedBox(height: 10)),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: accentBg,
-                          borderRadius: BorderRadius.circular(30),
-                        ),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(Radii.card),
+            child: ColoredBox(
+              color: Palette.raised,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    label: card.type,
+                    excludeSemantics: true,
+                    child: ColoredBox(
+                      color: band,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 56),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                            horizontal: 18,
+                            vertical: 12,
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: 8,
-                            children: [
-                              DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: accent,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const SizedBox.square(dimension: 10),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              bandLabel,
+                              style: AppType.secondary.copyWith(
+                                color: bandInk,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.8,
                               ),
-                              Text(
-                                card.type,
-                                style: TextStyle(
-                                  color: accentInk,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(height: 14),
-                      Text(
-                        card.name,
-                        style: const TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w700,
-                          height: 1.15,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          card.name,
+                          style: AppType.name.copyWith(color: Palette.white),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 28,
-                        runSpacing: 12,
-                        children: [
-                          if (card.staffId case final id?)
-                            _GuestDetail(label: 'Staff ID', value: id),
-                          _GuestDetail(
-                            label: 'Department',
-                            value: card.department,
+                        if (card.staffId case final id?) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Staff ID $id',
+                            style: AppType.subtitle.copyWith(
+                              color: Palette.white,
+                            ),
                           ),
                         ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _Banner(
-          icon: drinksLeft == null
-              ? Icons.all_inclusive
-              : exhausted
-              ? Icons.block
-              : Icons.local_bar,
-          text: switch (drinksLeft) {
-            null => 'No drink limit',
-            0 => 'No drinks left',
-            1 => '1 drink left',
-            _ => '$drinksLeft drinks left',
-          },
-          foreground: exhausted ? Palette.danger : accentInk,
-          background: exhausted ? Palette.dangerBg : accentBg,
-        ),
-      ],
-      actions: [
-        AppButton(
-          tone: AppButtonTone.filled,
-          height: 56,
-          onPressed: exhausted || _pendingConfirmation ? null : _confirm,
-          child: const Text('Confirm drink'),
-        ),
-        const SizedBox(height: 10),
-        AppButton(
-          onPressed: _next,
-          child: Text(_showQueue ? 'Back to queue' : 'Scan another card'),
-        ),
-      ],
-    );
-  }
-
-  Widget _result(BuildContext context) {
-    final served = _refusal == null ? _served : null;
-    final success = served != null;
-    final live = _live;
-    final recover =
-        _refusal != null &&
-        _served == null &&
-        _pendingConfirmation &&
-        live != null;
-    final retry = !success && _retry != null;
-    final localizations = MaterialLocalizations.of(context);
-    // Green: serve. Amber: unknown, try again. Red: do not serve.
-    final (foreground, background, icon) = success
-        ? (Palette.success, Palette.successBg, Icons.check)
-        : retry
-        ? (Palette.warning, Palette.warningBg, Icons.wifi_off)
-        : (Palette.danger, Palette.dangerBg, Icons.close);
-    return _Page(
-      status: _statusStrip(),
-      body: [
-        Semantics(
-          liveRegion: true,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(22, 26, 22, 26),
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: DefaultTextStyle.merge(
-              style: const TextStyle(fontSize: 17, height: 1.35),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: foreground,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Icon(icon, color: Colors.white, size: 36),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    success ? 'Drink recorded' : _refusal!.reason,
-                    style: TextStyle(
-                      color: foreground,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 30,
-                      height: 1.15,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  if (served != null) ...[
-                    Text(
-                      served.guest,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (served.staffId case final id?) Text('Staff ID $id'),
-                    Text(
-                      'Scanned ${_recovering ? '${localizations.formatShortDate(served.time)} · ' : ''}'
-                      '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(served.time))}',
-                      style: const TextStyle(color: Palette.muted),
-                    ),
-                    if (_recovering) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        'Check whether this drink was already handed over before serving.',
-                        style: TextStyle(
-                          color: foreground,
-                          fontWeight: FontWeight.w600,
+                        const SizedBox(height: 6),
+                        Text(
+                          card.department,
+                          style: AppType.body.copyWith(
+                            color: Palette.mutedOnDark,
+                          ),
                         ),
-                      ),
-                    ],
-                  ] else if (retry)
-                    const Text(
-                      'Check your connection and try again before serving.',
-                    )
-                  else
-                    Text(
-                      'Do not serve a drink.',
-                      style: TextStyle(
-                        color: foreground,
-                        fontWeight: FontWeight.w700,
-                      ),
+                        const SizedBox(height: 18),
+                        const Divider(height: 1, color: Palette.raisedFill),
+                        const SizedBox(height: 14),
+                        _DrinksLeft(drinksLeft),
+                      ],
                     ),
+                  ),
                 ],
               ),
             ),
           ),
-        ),
-      ],
-      actions: [
-        AppButton(
-          tone: AppButtonTone.filled,
-          height: 56,
-          onPressed: recover ? () => _recover(live) : _retry ?? _acknowledge,
-          child: Text(
-            recover
-                ? 'Recover confirmation'
-                : _retry != null
-                ? 'Try again'
-                : success && _recovering
-                ? (_showQueue
-                      ? 'Acknowledge and return to queue'
-                      : 'Acknowledge and scan next')
-                : _showQueue
-                ? 'Back to queue'
-                : 'Scan next',
+        ],
+        actions: [
+          AppButton(
+            tone: AppButtonTone.primary,
+            height: 56,
+            onPressed: _pendingConfirmation ? null : _confirm,
+            child: const Text('Confirm drink'),
           ),
-        ),
-        if (recover) ...[
           const SizedBox(height: 10),
           AppButton(
-            onPressed: () {
-              _showQueue = false;
-              _next();
-            },
-            child: const Text('Scan another card'),
+            onPressed: _next,
+            child: Text(_showQueue ? 'Back to list' : 'Cancel'),
           ),
         ],
-      ],
+      ),
+    );
+  }
+
+  Widget _result(BuildContext context) {
+    final refusal = _refusal;
+    final served = refusal == null ? _served : null;
+    final live = _live;
+    final recover =
+        refusal != null &&
+        _served == null &&
+        _pendingConfirmation &&
+        live != null;
+    final unsure = refusal != null && (refusal.retryable || recover);
+    final localizations = MaterialLocalizations.of(context);
+    // The whole screen is the answer, readable from across the bar.
+    // Green: serve. Amber: not checked yet. Red: don't serve.
+    final (fill, icon) = served != null
+        ? (Palette.success, Icons.check)
+        : unsure
+        ? (Palette.amber, Icons.wifi_off)
+        : (Palette.danger, Icons.close);
+    final headline = served != null
+        ? 'Drink recorded'
+        : recover
+        ? 'Drink not recorded yet'
+        : unsure
+        ? 'Not checked yet'
+        : "Don't serve";
+    final reason = switch (refusal) {
+      null => null,
+      _ when recover =>
+        "The connection dropped. Don't serve until this is checked.",
+      final refusal when unsure =>
+        "${refusal.said} Don't serve until the card is checked.",
+      final refusal => refusal.said,
+    };
+    // The refusal may come at Confirm, when the guest is already known.
+    final guest = switch ((served, _card)) {
+      (final served?, _) => (name: served.guest, id: served.staffId),
+      (null, final card?) => (name: card.name, id: card.staffId),
+      _ => null,
+    };
+    final scanAgain = _showQueue ? 'Back to list' : 'Scan next';
+    return Theme(
+      data: AppTheme.field(fill),
+      child: Builder(
+        builder: (context) {
+          final text = Theme.of(context).textTheme;
+          return _Page(
+            status: _statusStrip(),
+            body: [
+              Semantics(
+                liveRegion: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 8),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: text.displaySmall!.color,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Icon(icon, color: fill, size: 56),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    Text(headline, style: text.displaySmall),
+                    if (reason != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        reason,
+                        style: text.titleLarge!.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    if (guest != null) ...[
+                      const SizedBox(height: 28),
+                      Text(guest.name, style: text.headlineSmall),
+                      if (guest.id case final id?)
+                        Text('Staff ID $id', style: text.bodyLarge),
+                    ],
+                    if (served != null) ...[
+                      Text(
+                        'Scanned ${_recovering ? '${localizations.formatShortDate(served.time)} · ' : ''}'
+                        '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(served.time))}',
+                        style: text.bodyLarge,
+                      ),
+                      if (_recovering) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          'Check whether this drink was already handed over before serving.',
+                          style: text.titleLarge,
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            actions: [
+              AppButton(
+                tone: AppButtonTone.inverse,
+                height: 56,
+                onPressed: recover
+                    ? () => _recover(live)
+                    : _retry ?? _acknowledge,
+                child: Text(
+                  recover
+                      ? 'Check last drink'
+                      : _retry != null
+                      ? 'Try again'
+                      : served != null && _recovering
+                      ? (_showQueue
+                            ? 'Done — back to list'
+                            : 'Done — scan next')
+                      : scanAgain,
+                ),
+              ),
+              // Not checked yet always has a way out.
+              if (unsure) ...[
+                const SizedBox(height: 10),
+                AppButton(
+                  onPressed: () {
+                    if (recover) _showQueue = false;
+                    _next();
+                  },
+                  child: Text(recover ? 'Scan next' : scanAgain),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -1585,8 +1862,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 /// The scanner only follows app pauses and resumes by itself when it owns
 /// the controller, so this widget does that here instead.
 class _CameraView extends StatefulWidget {
-  const _CameraView({super.key, required this.builder});
+  const _CameraView({super.key, required this.torch, required this.builder});
 
+  /// Where the scanner leaves room for the torch button.
+  final ValueListenable<Rect?> torch;
   final Widget Function(BuildContext, MobileScannerController) builder;
 
   @override
@@ -1627,38 +1906,120 @@ class _CameraViewState extends State<_CameraView> with WidgetsBindingObserver {
     fit: StackFit.expand,
     children: [
       widget.builder(context, _controller),
-      // Sits just below the scan frame.
-      Center(
-        child: Padding(
-          padding: const EdgeInsets.only(top: 330),
-          child: ValueListenableBuilder(
-            valueListenable: _controller,
-            builder: (context, state, _) {
-              if (!state.isRunning ||
-                  state.torchState == TorchState.unavailable) {
-                return const SizedBox.shrink();
-              }
-              final on = state.torchState == TorchState.on;
-              return AppButton(
-                tone: AppButtonTone.glass,
-                height: 48,
-                expand: false,
-                onPressed: () => unawaited(_controller.toggleTorch()),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 8,
-                  children: [
-                    Icon(on ? Icons.flashlight_off : Icons.flashlight_on),
-                    Text(on ? 'Light off' : 'Light'),
-                  ],
-                ),
-              );
-            },
-          ),
+      // Sits in the slot the scanner leaves just below the frame.
+      ValueListenableBuilder<Rect?>(
+        valueListenable: widget.torch,
+        builder: (context, slot, torch) => slot == null
+            ? const SizedBox.shrink()
+            : Positioned(
+                top: slot.top,
+                left: 0,
+                right: 0,
+                height: slot.height,
+                child: Center(child: torch),
+              ),
+        child: ValueListenableBuilder(
+          valueListenable: _controller,
+          builder: (context, state, _) {
+            if (!state.isRunning ||
+                state.torchState == TorchState.unavailable) {
+              return const SizedBox.shrink();
+            }
+            final on = state.torchState == TorchState.on;
+            return AppButton(
+              tone: AppButtonTone.glass,
+              height: _ScannerLayout.torchHeight,
+              expand: false,
+              onPressed: () => unawaited(_controller.toggleTorch()),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  Icon(on ? Icons.flashlight_off : Icons.flashlight_on),
+                  Text(on ? 'Light off' : 'Light'),
+                ],
+              ),
+            );
+          },
         ),
       ),
     ],
   );
+}
+
+enum _ScannerSlot { top, frame, sheet }
+
+/// Gives the frame and torch the space they need first. The sheet gets what
+/// is left below them, but never less than [sheetFloor], and scrolls if its
+/// content is taller. On a very small screen the frame shrinks instead.
+class _ScannerLayout extends MultiChildLayoutDelegate {
+  _ScannerLayout();
+
+  static const frameSize = 224.0;
+  static const torchGap = 12.0;
+  static const torchHeight = 48.0;
+  // The frame, the line under it, the torch and some air.
+  static const _frameSpace = frameSize + 14 + 40 + torchGap + torchHeight + 24;
+  static const sheetFloor = 180.0;
+
+  @override
+  void performLayout(Size size) {
+    final width = BoxConstraints.tightFor(width: size.width);
+    final top = layoutChild(
+      _ScannerSlot.top,
+      width.copyWith(maxHeight: size.height),
+    );
+    positionChild(_ScannerSlot.top, Offset.zero);
+    var sheet = Size.zero;
+    if (hasChild(_ScannerSlot.sheet)) {
+      sheet = layoutChild(
+        _ScannerSlot.sheet,
+        width.copyWith(
+          maxHeight: max(sheetFloor, size.height - top.height - _frameSpace),
+        ),
+      );
+      positionChild(_ScannerSlot.sheet, Offset(0, size.height - sheet.height));
+    }
+    layoutChild(
+      _ScannerSlot.frame,
+      BoxConstraints.tight(
+        Size(size.width, max(0.0, size.height - top.height - sheet.height)),
+      ),
+    );
+    positionChild(_ScannerSlot.frame, Offset(0, top.height));
+  }
+
+  @override
+  bool shouldRelayout(_ScannerLayout oldDelegate) => false;
+}
+
+/// Reports where its child was painted, in screen coordinates.
+class _ReportRect extends SingleChildRenderObjectWidget {
+  const _ReportRect({required this.onRect, super.child});
+
+  final ValueChanged<Rect> onRect;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderReportRect(onRect);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderReportRect render) =>
+      render.onRect = onRect;
+}
+
+class _RenderReportRect extends RenderProxyBox {
+  _RenderReportRect(this.onRect);
+
+  ValueChanged<Rect> onRect;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (attached && hasSize) onRect(localToGlobal(Offset.zero) & size);
+    });
+  }
 }
 
 /// Grows a toast out of the Dynamic Island, the way iOS live activities
@@ -1734,83 +2095,106 @@ class _IslandClipper extends CustomClipper<RRect> {
   bool shouldReclip(_IslandClipper old) => old.t != t;
 }
 
-class _SuccessToast extends StatelessWidget {
-  const _SuccessToast({
-    super.key,
-    required this.served,
-    required this.drinksLeft,
-    required this.onDismiss,
-  });
+/// What the toast at the top of the screen says.
+sealed class _ToastMessage {
+  const _ToastMessage();
+}
 
+/// Green: the drink is recorded, so serve it.
+final class _DrinkRecorded extends _ToastMessage {
+  const _DrinkRecorded(this.served, this.drinksLeft);
   final ServedDrink served;
   final int? drinksLeft;
+}
+
+/// Amber: the scan was saved without a check, so don't serve yet.
+final class _ScanSaved extends _ToastMessage {
+  const _ScanSaved({required this.already});
+  final bool already;
+}
+
+class _Toast extends StatelessWidget {
+  const _Toast({super.key, required this.message, required this.onDismiss});
+
+  final _ToastMessage message;
   final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    final details = [
-      if (served.staffId case final id?) 'Staff ID $id',
-      switch (drinksLeft) {
-        null => 'No drink limit',
-        0 => 'No drinks left',
-        1 => '1 drink left',
-        final left => '$left drinks left',
-      },
-    ].join(' · ');
+    final (fill, ink, icon, label, headline, details) = switch (message) {
+      _DrinkRecorded(:final served, :final drinksLeft) => (
+        Palette.success,
+        Colors.white,
+        Icons.check,
+        'Drink recorded',
+        served.guest,
+        [
+          if (served.staffId case final id?) 'Staff ID $id',
+          switch (drinksLeft) {
+            null => 'No drink limit',
+            0 => 'No drinks left',
+            1 => '1 drink left',
+            final left => '$left drinks left',
+          },
+        ].join(' · '),
+      ),
+      _ScanSaved(:final already) => (
+        Palette.amber,
+        Palette.black,
+        Icons.schedule,
+        already ? 'Already saved' : 'Saved',
+        'Not checked yet',
+        "Don't serve until it's checked.",
+      ),
+    };
     return Semantics(
       liveRegion: true,
       button: true,
       hint: 'Dismiss',
       child: Material(
-        color: Palette.success,
+        color: fill,
         elevation: 10,
         shadowColor: Colors.black54,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(Radii.card),
         child: InkWell(
           onTap: onDismiss,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(Radii.card),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 14, 18, 14),
             child: Row(
               spacing: 14,
               children: [
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                  ),
+                DecoratedBox(
+                  decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
                   child: Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Icon(Icons.check, color: Palette.success, size: 28),
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(icon, color: fill, size: 28),
                   ),
                 ),
                 Expanded(
                   child: DefaultTextStyle.merge(
-                    style: const TextStyle(color: Colors.white, height: 1.25),
+                    style: TextStyle(color: ink, height: 1.25),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Drink recorded',
-                          style: TextStyle(
-                            fontSize: 14,
+                        Text(
+                          label,
+                          style: AppType.secondary.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         Text(
-                          served.guest,
+                          headline,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 22,
+                          style: AppType.subtitle.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                         Text(
                           details,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Color(0xd9ffffff),
+                          style: AppType.secondary.copyWith(
+                            color: ink.withValues(alpha: 0.85),
                           ),
                         ),
                       ],
@@ -1826,62 +2210,136 @@ class _SuccessToast extends StatelessWidget {
   }
 }
 
-class _Banner extends StatelessWidget {
-  const _Banner({
-    required this.icon,
-    required this.text,
-    required this.foreground,
-    required this.background,
+/// One saved scan: who it is, when it was scanned, and what can be done.
+class _QueueRow extends StatelessWidget {
+  const _QueueRow({
+    required this.number,
+    required this.when,
+    required this.result,
+    required this.onVerify,
+    required this.onRemove,
   });
 
-  final IconData icon;
-  final String text;
-  final Color foreground;
-  final Color background;
+  final int number;
+  final String when;
+  final ({GuestCard? card, String? refusal})? result;
+  final ValueChanged<GuestCard>? onVerify;
+  final VoidCallback onRemove;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-    decoration: BoxDecoration(
-      color: background,
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Row(
-      spacing: 10,
-      children: [
-        Icon(icon, color: foreground, size: 22),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              color: foreground,
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
+  Widget build(BuildContext context) {
+    final card = result?.card;
+    // A refusal, or a card with nothing left, can only be removed.
+    final refusal = switch (result) {
+      (refusal: final String reason, card: _) => CardFailure(reason).said,
+      (card: final GuestCard card, refusal: null) when card.drinksLeft == 0 =>
+        const CardFailure('No drinks left').said,
+      _ => null,
+    };
+    final ready = card != null && refusal == null;
+    final verify = onVerify;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Palette.white,
+        border: Border.all(color: Palette.border),
+        borderRadius: BorderRadius.circular(Radii.card),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 12,
+              children: [
+                Text(
+                  '#$number',
+                  style: AppType.label.copyWith(color: Palette.muted),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      Text(
+                        card?.name ??
+                            (refusal != null
+                                ? "Don't serve"
+                                : 'Not checked yet'),
+                        style: AppType.label.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(when, style: const TextStyle(color: Palette.muted)),
+                      if (refusal != null)
+                        Text(
+                          refusal,
+                          style: const TextStyle(
+                            color: Palette.danger,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (ready)
+                  AppButton(
+                    tone: AppButtonTone.inverse,
+                    height: 44,
+                    expand: false,
+                    onPressed: verify == null ? null : () => verify(card),
+                    child: const Text('Verify'),
+                  ),
+                TextButton(
+                  onPressed: onRemove,
+                  style: TextButton.styleFrom(
+                    foregroundColor: Palette.ink,
+                    minimumSize: const Size(64, 44),
+                    textStyle: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  child: const Text('Remove'),
+                ),
+              ],
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
-class _GuestDetail extends StatelessWidget {
-  const _GuestDetail({required this.label, required this.value});
+/// Drinks left as a plain number: no tint, because it is not a decision.
+class _DrinksLeft extends StatelessWidget {
+  const _DrinksLeft(this.left);
 
-  final String label;
-  final String value;
+  final int? left;
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.baseline,
+    textBaseline: TextBaseline.alphabetic,
+    spacing: 8,
     children: [
-      Text(label, style: const TextStyle(color: Palette.muted, fontSize: 13)),
-      const SizedBox(height: 3),
       Text(
-        value,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        left == null ? 'No limit' : '$left',
+        style: AppType.title.copyWith(color: Palette.white),
       ),
+      if (left != null)
+        Flexible(
+          child: Text(
+            left == 1 ? 'drink left' : 'drinks left',
+            style: AppType.body.copyWith(color: Palette.mutedOnDark),
+          ),
+        ),
     ],
   );
 }
@@ -1900,79 +2358,44 @@ class _Page extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // At very large text sizes the header and status scroll with the page,
-    // so the action buttons always stay on screen.
+    // At very large text sizes everything scrolls as one page, with the
+    // actions after the details. Pinned buttons would leave Confirm on screen
+    // while the guest it confirms is scrolled out of view.
     final largeText = MediaQuery.textScalerOf(context).scale(10) > 15;
-    final top = [
-      const _Header(),
-      const SizedBox(height: 12),
-      status,
-      const SizedBox(height: 20),
-    ];
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!largeText) ...top,
-              Expanded(
-                child: ListView(
-                  children: [
-                    if (largeText) ...top,
-                    if (heading case final heading?) ...[
-                      Text(
-                        heading,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 34,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
+    final top = [status, const SizedBox(height: 20)];
+    final bottom = [const SizedBox(height: 12), ...actions];
+    final darkPage = Theme.of(context).brightness == Brightness.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: darkPage ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!largeText) ...top,
+                Expanded(
+                  child: ListView(
+                    children: [
+                      if (largeText) ...top,
+                      if (heading case final heading?) ...[
+                        Text(heading, style: AppType.title),
+                        const SizedBox(height: 12),
+                      ],
+                      ...body,
+                      if (largeText) ...bottom,
                     ],
-                    ...body,
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              ...actions,
-            ],
+                if (!largeText) ...bottom,
+              ],
+            ),
           ),
         ),
       ),
     );
   }
-}
-
-class _Header extends StatelessWidget {
-  const _Header({this.color});
-
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) => DefaultTextStyle.merge(
-    style: TextStyle(color: color),
-    child: const Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      spacing: 12,
-      children: [
-        Flexible(
-          child: Text(
-            'Drink Pass',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-          ),
-        ),
-        Flexible(
-          child: Text(
-            'Bartender',
-            textAlign: TextAlign.end,
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
 /// Hosts the camera and ignores the card that was just handled for a few
@@ -2027,8 +2450,8 @@ class _StatusStrip extends StatelessWidget {
     liveRegion: true,
     button: onTap != null,
     child: Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(20),
+      color: Palette.raised,
+      borderRadius: BorderRadius.circular(Radii.card),
       child: InkWell(
         onTap: switch (onTap) {
           final tap? => () {
@@ -2037,7 +2460,7 @@ class _StatusStrip extends StatelessWidget {
           },
           null => null,
         },
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(Radii.card),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Padding(
@@ -2056,23 +2479,22 @@ class _StatusStrip extends StatelessWidget {
                       Text(
                         label,
                         style: const TextStyle(
-                          color: brandCharcoal,
+                          color: Palette.white,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       if (detail case final detail?)
                         Text(
                           detail,
-                          style: const TextStyle(
-                            color: Palette.muted,
-                            fontSize: 13,
+                          style: AppType.secondary.copyWith(
+                            color: Palette.mutedOnDark,
                           ),
                         ),
                     ],
                   ),
                 ),
                 if (onTap != null)
-                  const Icon(Icons.chevron_right, color: Palette.subtle),
+                  const Icon(Icons.chevron_right, color: Palette.mutedOnDark),
               ],
             ),
           ),

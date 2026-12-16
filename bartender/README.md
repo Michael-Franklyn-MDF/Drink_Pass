@@ -17,13 +17,13 @@ An unrelated QR should show the refusal screen.
 
 For a live install and first-scan verification, use the [event provisioning runbook](../supabase/ops/README.md).
 
-If a live scan cannot reach the service, keep scanning and check **Scan queue**
+If a live scan cannot reach the service, keep scanning and check **Waiting guests**
 for saved cards. The app retries on launch, on resume, and every 30 seconds
-while open. **Sync now** retries immediately. When a card is ready, select
-**Verify guest**, check who is present, tap **Confirm drink**, and wait for the green
-**Drink recorded** toast before serving. Dismiss scans for guests who have left.
+while open. **Check now** retries immediately. When a card is ready, select
+**Verify**, check who is present, tap **Confirm drink**, and wait for the green
+**Drink recorded** toast before serving. **Remove** scans for guests who have left.
 
-If a confirmation was interrupted, use **Recover confirmation** to check the
+If a confirmation was interrupted, use **Check last drink** to check the
 original result. Check whether the drink was already handed over before serving
 from a recovered result. Scanning can continue while a confirmation is pending.
 
@@ -49,12 +49,13 @@ project. Events are queued on the phone and sent when it has a connection.
 | Event | When | Properties |
 | --- | --- | --- |
 | `card_checked` | A scanned card was looked up | `result` (ok, refused, offline), `reason`, `duration_ms`, `guest_type`, `drinks_left` |
+| `card_check_cancelled` | The bartender cancelled a slow lookup | none |
 | `scan_saved_for_sync` | A scan went into the offline queue | `reason` (offline, confirmation_pending, already_queued), `queue_size` |
 | `queue_synced` | A queue sync finished | `result` (ok, failed), `reason`, `scans`, `duration_ms` |
 | `queued_scan_dismissed` | A queued scan was dismissed | `queue_size` |
-| `drink_confirmed` | A drink was recorded | `duration_ms`, `verify_ms` (time on Verify guest), `from_queue` |
+| `drink_confirmed` | A drink was recorded | `duration_ms`, `verify_ms` (time on the Verify screen), `from_queue` |
 | `drink_confirm_failed` | Confirm drink was refused or failed | `reason`, `retryable`, `duration_ms` |
-| `confirmation_recovered` | Recover confirmation finished | `result` (ok, failed), `reason` |
+| `confirmation_recovered` | Check last drink finished | `result` (ok, failed), `reason` |
 | `camera_failed` | The camera could not start | `error` |
 
 PostHog also records app open and close. Session replay, surveys and feature

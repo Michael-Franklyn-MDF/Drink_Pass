@@ -1,14 +1,11 @@
 import 'dart:ui';
 
-/// The app's light background, shared with the native window. Matches the
-/// Admin web app's cream (`--cream`).
-const launchBackground = Color(0xfffaf5ea);
+/// Black for the camera, the scan screens, the native window and the launch
+/// screen. Matches drinkpass_launch_background and
+/// drinkpass_splash_background on Android, and LaunchScreen on iOS.
+const appBlack = Color(0xff0b0b0c);
 
-/// Dark ink for text, filled buttons and the camera screen. Matches the
-/// Admin web app's `--ink`.
-const brandCharcoal = Color(0xff2b1e16);
+/// The launch screen is black too. The logo keeps its own gold and teal.
+const splashBackground = appBlack;
+
 const launchMarkSize = 88.0;
-
-/// Navy launch screen from the "Gold lounge" palette (brand/README.md).
-/// Matches drinkpass_splash_background on Android and LaunchScreen on iOS.
-const splashBackground = Color(0xff0f1a2b);
