@@ -62,6 +62,16 @@ test('redeem forwards a stable request ID and returns the database outcome', asy
   assert.deepEqual(await response.json(), { status: 'already_redeemed' });
 });
 
+test('a cooldown refusal passes the next drink time through unchanged', async () => {
+  const refusal = { status: 'cooldown_active', nextDrinkAt: '2026-12-16T21:14:00.123456+00:00' };
+  for (const action of ['lookup', 'redeem']) {
+    const handler = createCardHandler(action, signingKey, activeDevice, async () => refusal);
+    const response = await handler(request({ qr: payload, requestId }));
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), refusal);
+  }
+});
+
 test('malformed requests never call the database and infrastructure failures are retryable', async () => {
   let calls = 0;
   const handler = createCardHandler('redeem', signingKey, activeDevice, async () => {

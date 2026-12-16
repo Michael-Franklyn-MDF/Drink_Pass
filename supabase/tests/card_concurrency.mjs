@@ -78,7 +78,7 @@ try {
   assert.equal((await firstExit)[0], 0);
   assert.equal(await second, 'already_redeemed');
   assert.equal(await query(`select count(*) from drink_pass.redemptions where guest_id = '${guest}' and status = 'accepted';`), '1');
-  assert.equal(await query(`select public.drink_pass_card_lookup('${firstKey}', '${card}')->>'drinksLeft';`), '4');
+  assert.equal(await query(`select public.drink_pass_card_lookup('${firstKey}', '${card}')->>'status';`), 'cooldown_active');
   console.log('Passed: two overlapping requests recorded exactly one drink.');
 } finally {
   first.stdin.end();

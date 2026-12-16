@@ -274,6 +274,38 @@ void main() {
     expect(find.text('Scan next'), findsOneWidget);
   });
 
+  testWidgets('a cooldown refusal says when the guest can come back', (
+    tester,
+  ) async {
+    await tester.pumpWidget(DrinkPassApp(backend: DemoBackend()));
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('Use sample card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text("Don't serve"), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Next drink from \d')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a server that sends no time keeps the plain cooldown refusal', (
+    tester,
+  ) async {
+    await tester.pumpWidget(DrinkPassApp(backend: _UntimedCooldown()));
+    await tester.tap(find.text('Use sample card'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+    await tester.pumpAndSettle();
+    expect(find.text("Don't serve"), findsOneWidget);
+    expect(
+      find.text('Last drink was less than 5 minutes ago.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Next drink from'), findsNothing);
+  });
+
   testWidgets('confirmation stays reachable on a compact phone', (
     tester,
   ) async {
@@ -1028,3 +1060,10 @@ class _RecordingAnalytics implements Analytics {
 void _readCard(WidgetTester tester) => tester
     .widget<TextButton>(find.widgetWithText(TextButton, 'Read card'))
     .onPressed!();
+
+/// Today's Live server: refuses for the cooldown without saying when.
+class _UntimedCooldown extends DemoBackend {
+  @override
+  Future<ServedDrink> redeem(String qr) async =>
+      throw const CardFailure('Please wait five minutes between drinks');
+}

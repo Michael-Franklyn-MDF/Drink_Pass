@@ -168,6 +168,57 @@ void main() {
     );
   });
 
+  test(
+    'a cooldown refusal carries the next drink time only when sent',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final client = HttpClient();
+      final directory = await Directory.systemTemp.createTemp('cooldown-test-');
+      addTearDown(() async {
+        client.close(force: true);
+        await server.close(force: true);
+        await directory.delete(recursive: true);
+      });
+      var timed = true;
+      server.listen((request) async {
+        await utf8.decoder.bind(request).join();
+        request.response
+          ..statusCode = 409
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'status': 'cooldown_active',
+              if (timed) 'nextDrinkAt': '2026-12-16T21:14:00.123456+00:00',
+            }),
+          );
+        await request.response.close();
+      });
+      final backend = LiveBackend(
+        Uri.parse('http://${server.address.host}:${server.port}/functions/v1/'),
+        'key',
+        client: client,
+        store: ConfirmationStore(file: File('${directory.path}/pending.json')),
+      );
+      final next = DateTime.utc(2026, 12, 16, 21, 14, 0, 123, 456).toLocal();
+      Matcher cooldown(DateTime? at) => throwsA(
+        isA<CardFailure>()
+            .having(
+              (f) => f.reason,
+              'reason',
+              'Please wait five minutes between drinks',
+            )
+            .having((f) => f.retryable, 'retryable', false)
+            .having((f) => f.nextDrinkAt, 'nextDrinkAt', at),
+      );
+
+      await expectLater(backend.lookup('qr'), cooldown(next));
+      await expectLater(backend.redeem('qr'), cooldown(next));
+      timed = false;
+      await expectLater(backend.lookup('qr'), cooldown(null));
+      await expectLater(backend.redeem('qr'), cooldown(null));
+    },
+  );
+
   test('reachable follows whether the service answered', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final client = HttpClient();

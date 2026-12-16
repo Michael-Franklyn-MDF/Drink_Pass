@@ -84,8 +84,16 @@ begin
   if public.drink_pass_card_redeem(first_hash, staff_card, request_id) is distinct from served then
     raise exception 'Retry must return the original result';
   end if;
-  if public.drink_pass_card_redeem(second_hash, staff_card, gen_random_uuid())->>'status' is distinct from 'cooldown_active' then
-    raise exception 'Second bar must be refused during the cooldown';
+  response := public.drink_pass_card_lookup(second_hash, staff_card);
+  if response->>'status' is distinct from 'cooldown_active'
+     or (response->>'nextDrinkAt')::timestamptz is distinct from (served->>'servedAt')::timestamptz + interval '5 minutes'
+     or response ? 'name' then
+    raise exception 'Lookup must refuse during the cooldown and say when the next drink is allowed';
+  end if;
+  response := public.drink_pass_card_redeem(second_hash, staff_card, gen_random_uuid());
+  if response->>'status' is distinct from 'cooldown_active'
+     or (response->>'nextDrinkAt')::timestamptz is distinct from (served->>'servedAt')::timestamptz + interval '5 minutes' then
+    raise exception 'Second bar must be refused during the cooldown and told when the next drink is allowed';
   end if;
   if (select count(*) from drink_pass.redemptions r where r.card_id = staff_card and r.status = 'accepted') <> 1
      or not exists (select 1 from drink_pass.card_flags f where f.card_id = staff_card) then
@@ -95,7 +103,7 @@ begin
   update drink_pass.cards set status = 'replaced', voided_at = clock_timestamp() where id = staff_card;
   insert into drink_pass.cards (id, event_id, guest_id, card_type) values (new_card, event_id, staff_id, 'blue');
   if public.drink_pass_card_redeem(first_hash, staff_card, gen_random_uuid())->>'status' is distinct from 'card_voided'
-     or public.drink_pass_card_lookup(first_hash, new_card)->>'drinksLeft' is distinct from '4'
+     or public.drink_pass_card_lookup(first_hash, new_card)->>'status' is distinct from 'cooldown_active'
      or public.drink_pass_card_redeem(first_hash, new_card, gen_random_uuid())->>'status' is distinct from 'cooldown_active' then
     raise exception 'Reissue must void the old QR and carry forward the allowance and cooldown';
   end if;
@@ -110,6 +118,14 @@ begin
     where r.card_id = manager_card and r.status = 'accepted';
   if public.drink_pass_card_redeem(first_hash, manager_card, gen_random_uuid())->>'status' is distinct from 'accepted' then
     raise exception 'Cooldown must expire after five minutes';
+  end if;
+  -- Lookup measures the cooldown from the start of its statement.
+  update drink_pass.redemptions r set server_timestamp = statement_timestamp() - interval '5 minutes'
+    where r.guest_id = staff_id and r.status = 'accepted';
+  response := public.drink_pass_card_lookup(first_hash, new_card);
+  if response->>'status' is distinct from 'eligible' or response->>'drinksLeft' is distinct from '4'
+     or response ? 'nextDrinkAt' then
+    raise exception 'Lookup must allow the guest again once the cooldown is over';
   end if;
 
   if has_function_privilege('anon', 'public.drink_pass_card_lookup(text,uuid)', 'execute')
