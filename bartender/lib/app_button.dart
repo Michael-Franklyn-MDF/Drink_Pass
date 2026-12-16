@@ -3,15 +3,18 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'launch_palette.dart';
+import 'theme.dart';
 
-/// The look of an [AppButton], following Apple's button styles.
+/// The look of an [AppButton].
 enum AppButtonTone {
-  /// Solid charcoal for the one main action on a screen.
-  filled,
+  /// Violet, for the one main action on a screen.
+  primary,
 
-  /// Light grey fill for secondary actions on plain backgrounds.
-  gray,
+  /// A quiet grey fill for other actions. Follows the screen's theme.
+  secondary,
+
+  /// White, for the main action on a full-colour result screen.
+  inverse,
 
   /// Frosted glass, only for controls floating over the camera.
   glass,
@@ -19,14 +22,14 @@ enum AppButtonTone {
 
 /// The app's pill button.
 ///
-/// It wraps a [FilledButton] (filled) or [TextButton] (gray and glass) so
+/// It wraps a [FilledButton] (primary) or [TextButton] (the others) so
 /// semantics, focus, ink and tests behave like the standard buttons.
 class AppButton extends StatelessWidget {
   const AppButton({
     super.key,
     required this.onPressed,
     required this.child,
-    this.tone = AppButtonTone.gray,
+    this.tone = AppButtonTone.secondary,
     this.height = 52,
     this.expand = true,
   });
@@ -41,39 +44,37 @@ class AppButton extends StatelessWidget {
   /// Fill the available width. Set false for buttons that sit side by side.
   final bool expand;
 
-  // Admin's sand fill for secondary buttons (`--sand`).
-  static const _grayFill = Color(0xffefe5d2);
-
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final enabled = onPressed != null;
     final height = this.height < 44 ? 44.0 : this.height;
     final radius = BorderRadius.circular(height / 2);
     // Flutter can't read Reduce Transparency, so Increase Contrast turns the
     // glass solid instead.
     final solidGlass = MediaQuery.highContrastOf(context);
-    final foreground = switch (tone) {
-      AppButtonTone.filled || AppButtonTone.glass => Colors.white,
-      AppButtonTone.gray => brandCharcoal,
+    final (background, foreground) = switch (tone) {
+      AppButtonTone.primary => (Palette.pop, Palette.black),
+      AppButtonTone.secondary => (
+        theme.colorScheme.secondary,
+        theme.colorScheme.onSecondary,
+      ),
+      AppButtonTone.inverse => (Palette.white, Palette.black),
+      AppButtonTone.glass => (Colors.transparent, Palette.white),
     };
+    final main = tone == AppButtonTone.primary || tone == AppButtonTone.inverse;
 
     // A short tap on every press; the main action gets a firmer one.
     final pressed = switch (onPressed) {
       final action? => () {
-        tone == AppButtonTone.filled
-            ? HapticFeedback.mediumImpact()
-            : HapticFeedback.lightImpact();
+        main ? HapticFeedback.mediumImpact() : HapticFeedback.lightImpact();
         action();
       },
       null => null,
     };
 
     final style = ButtonStyle(
-      backgroundColor: WidgetStatePropertyAll(switch (tone) {
-        AppButtonTone.filled => brandCharcoal,
-        AppButtonTone.gray => _grayFill,
-        AppButtonTone.glass => Colors.transparent,
-      }),
+      backgroundColor: WidgetStatePropertyAll(background),
       foregroundColor: WidgetStatePropertyAll(foreground),
       overlayColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.pressed)
@@ -94,17 +95,15 @@ class AppButton extends StatelessWidget {
       ),
       alignment: Alignment.center,
       shape: const WidgetStatePropertyAll(StadiumBorder()),
+      // From the theme, so the label keeps the app's font.
       textStyle: WidgetStatePropertyAll(
-        TextStyle(
-          fontSize: 17,
-          fontWeight: tone == AppButtonTone.filled
-              ? FontWeight.w700
-              : FontWeight.w600,
+        theme.textTheme.labelLarge!.copyWith(
+          fontWeight: main ? FontWeight.w700 : FontWeight.w600,
         ),
       ),
     );
 
-    final button = tone == AppButtonTone.filled
+    final button = tone == AppButtonTone.primary
         ? FilledButton(onPressed: pressed, style: style, child: child)
         : TextButton(onPressed: pressed, style: style, child: child);
 
@@ -121,7 +120,7 @@ class AppButton extends StatelessWidget {
                   // Dark glass keeps white text readable over a bright
                   // camera feed.
                   color: solidGlass
-                      ? brandCharcoal
+                      ? Palette.raised
                       : Colors.black.withValues(alpha: 0.35),
                   border: Border.all(
                     color: Colors.white.withValues(alpha: 0.3),

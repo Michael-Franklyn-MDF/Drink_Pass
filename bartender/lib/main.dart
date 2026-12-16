@@ -14,7 +14,6 @@ import 'confirmation_store.dart';
 import 'analytics.dart';
 import 'app_button.dart';
 import 'launch_gate.dart';
-import 'launch_palette.dart';
 import 'theme.dart';
 
 export 'confirmation_store.dart' show ServedDrink;
@@ -448,10 +447,7 @@ class DrinkPassApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: brandCharcoal),
-      scaffoldBackgroundColor: launchBackground,
-    ),
+    theme: AppTheme.light,
     home: switch (launchArtwork) {
       final artwork? => LaunchGate(artwork: artwork, destination: _scanner),
       null => Builder(builder: _scanner),
@@ -1009,133 +1005,135 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     // Light status bar icons over the dark camera screen.
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
-      child: Scaffold(
-        backgroundColor: brandCharcoal,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            _ScannerView(
-              builder: widget.scannerBuilder ?? _camera,
-              onScanned: _scan,
-              ignoreQr: _lastScanned,
-            ),
-            IgnorePointer(
-              child: Center(
-                child: SvgPicture.asset('assets/scanner-guide.svg'),
+      child: Theme(
+        data: AppTheme.dark,
+        child: Scaffold(
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              _ScannerView(
+                builder: widget.scannerBuilder ?? _camera,
+                onScanned: _scan,
+                ignoreQr: _lastScanned,
               ),
-            ),
-            // Keeps the white header readable over a bright camera feed.
-            const IgnorePointer(
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xb3000000), Color(0x00000000)],
-                    ),
-                  ),
-                  child: SizedBox(height: 220, width: double.infinity),
+              IgnorePointer(
+                child: Center(
+                  child: SvgPicture.asset('assets/scanner-guide.svg'),
                 ),
               ),
-            ),
-            Align(
-              alignment: Alignment.topCenter,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
-                  // The toast covers this area, so it fades out while one shows
-                  // rather than peeking out underneath it.
-                  child: AnimatedOpacity(
-                    opacity: _toast == null ? 1 : 0,
-                    duration: const Duration(milliseconds: 200),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const _Header(color: Colors.white),
-                        const SizedBox(height: 12),
-                        _statusStrip(opensQueue: true),
+              // Keeps the white header readable over a bright camera feed.
+              const IgnorePointer(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xb3000000), Color(0x00000000)],
+                      ),
+                    ),
+                    child: SizedBox(height: 220, width: double.infinity),
+                  ),
+                ),
+              ),
+              Align(
+                alignment: Alignment.topCenter,
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+                    // The toast covers this area, so it fades out while one shows
+                    // rather than peeking out underneath it.
+                    child: AnimatedOpacity(
+                      opacity: _toast == null ? 1 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const _Header(color: Colors.white),
+                          const SizedBox(height: 12),
+                          _statusStrip(opensQueue: true),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // A floating card, inset from the edges, so the camera shows
+              // around it.
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Palette.raised,
+                      borderRadius: BorderRadius.circular(28),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x40000000),
+                          blurRadius: 24,
+                          offset: Offset(0, 8),
+                        ),
                       ],
                     ),
-                  ),
-                ),
-              ),
-            ),
-            // A floating card, inset from the edges, so the camera shows
-            // around it.
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: SafeArea(
-                top: false,
-                minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: launchBackground,
-                    borderRadius: BorderRadius.circular(28),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x40000000),
-                        blurRadius: 24,
-                        offset: Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'Scan a card',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 28,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text('Place the QR code inside the frame.'),
-                        if (_savedScan)
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              _alreadySaved
-                                  ? 'Already saved. This guest is waiting to sync.'
-                                  : 'Saved for sync. Wait for confirmation before serving.',
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'Scan a card',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 28,
                             ),
                           ),
-                        if (live != null && _pendingConfirmation)
-                          _recoveryAction(live),
-                        // The status strip also opens the queue, so this only
-                        // shows when scans are waiting.
-                        if (live != null && _queue.scans.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: AppButton(
-                              onPressed: () =>
-                                  setState(() => _showQueue = true),
+                          const SizedBox(height: 4),
+                          const Text('Place the QR code inside the frame.'),
+                          if (_savedScan)
+                            Semantics(
+                              liveRegion: true,
                               child: Text(
-                                'Scan queue (${_queue.scans.length})',
+                                _alreadySaved
+                                    ? 'Already saved. This guest is waiting to sync.'
+                                    : 'Saved for sync. Wait for confirmation before serving.',
                               ),
                             ),
-                          ),
-                        if (widget.backend is DemoBackend)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: AppButton(
-                              onPressed: () => _scan(DemoBackend.staffCard),
-                              child: const Text('Use sample card'),
+                          if (live != null && _pendingConfirmation)
+                            _recoveryAction(live),
+                          // The status strip also opens the queue, so this only
+                          // shows when scans are waiting.
+                          if (live != null && _queue.scans.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: AppButton(
+                                onPressed: () =>
+                                    setState(() => _showQueue = true),
+                                child: Text(
+                                  'Scan queue (${_queue.scans.length})',
+                                ),
+                              ),
                             ),
-                          ),
-                      ],
+                          if (widget.backend is DemoBackend)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: AppButton(
+                                onPressed: () => _scan(DemoBackend.staffCard),
+                                child: const Text('Use sample card'),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1253,7 +1251,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       ],
       actions: [
         AppButton(
-          tone: AppButtonTone.filled,
+          tone: AppButtonTone.primary,
           onPressed: _syncing || _queue.scans.isEmpty ? null : _syncQueue,
           child: const Text('Sync now'),
         ),
@@ -1340,7 +1338,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         const SizedBox(height: 20),
         DecoratedBox(
           decoration: BoxDecoration(
-            color: Palette.surface,
+            color: Palette.white,
             border: Border.all(color: Palette.border),
             borderRadius: BorderRadius.circular(20),
           ),
@@ -1438,7 +1436,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       ],
       actions: [
         AppButton(
-          tone: AppButtonTone.filled,
+          tone: AppButtonTone.primary,
           height: 56,
           onPressed: exhausted || _pendingConfirmation ? null : _confirm,
           child: const Text('Confirm drink'),
@@ -1550,7 +1548,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       ],
       actions: [
         AppButton(
-          tone: AppButtonTone.filled,
+          tone: AppButtonTone.primary,
           height: 56,
           onPressed: recover ? () => _recover(live) : _retry ?? _acknowledge,
           child: Text(
@@ -2031,7 +2029,7 @@ class _StatusStrip extends StatelessWidget {
     liveRegion: true,
     button: onTap != null,
     child: Material(
-      color: Colors.white,
+      color: Palette.raised,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: switch (onTap) {
@@ -2060,7 +2058,7 @@ class _StatusStrip extends StatelessWidget {
                       Text(
                         label,
                         style: const TextStyle(
-                          color: brandCharcoal,
+                          color: Palette.white,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -2068,15 +2066,15 @@ class _StatusStrip extends StatelessWidget {
                         Text(
                           detail,
                           style: const TextStyle(
-                            color: Palette.muted,
-                            fontSize: 13,
+                            color: Palette.mutedOnDark,
+                            fontSize: 15,
                           ),
                         ),
                     ],
                   ),
                 ),
                 if (onTap != null)
-                  const Icon(Icons.chevron_right, color: Palette.subtle),
+                  const Icon(Icons.chevron_right, color: Palette.mutedOnDark),
               ],
             ),
           ),
