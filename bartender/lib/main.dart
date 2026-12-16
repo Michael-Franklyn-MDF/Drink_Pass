@@ -1264,7 +1264,12 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     if (live == null) {
       status = (label: 'Demo · drinks are simulated', dot: Palette.subtle);
     } else {
-      final suffix = waiting == 0 ? '' : ' · $waiting not checked';
+      final unchecked = _uncheckedCount;
+      final suffix = waiting == 0
+          ? ''
+          : unchecked == 0
+          ? ' · $waiting waiting'
+          : ' · $unchecked not checked';
       status = _pendingConfirmation
           ? (label: 'Last drink not confirmed$suffix', dot: Palette.amber)
           : _syncing
@@ -1344,9 +1349,12 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   /// Scans saved while offline. Opens the queue.
   Widget _waitingBanner() {
     final waiting = _queue.scans.length;
-    final label = waiting == 1
+    final unchecked = _uncheckedCount;
+    final label = unchecked == 0
+        ? (waiting == 1 ? '1 waiting guest' : '$waiting waiting guests')
+        : unchecked == 1
         ? '1 guest not checked yet'
-        : '$waiting guests not checked yet';
+        : '$unchecked guests not checked yet';
     return Semantics(
       button: true,
       child: Material(
@@ -1385,69 +1393,63 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   Widget _queueScreen(BuildContext context, LiveBackend live) {
     final localization = MaterialLocalizations.of(context);
-    String formatTime(DateTime time) =>
-        '${localization.formatShortDate(time)} · '
-        '${localization.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
+    final now = DateTime.now();
+    // A one-night event needs only the time, and how long the guest has
+    // been waiting.
+    String when(DateTime time) {
+      final clock = localization.formatTimeOfDay(TimeOfDay.fromDateTime(time));
+      final minutes = now.difference(time).inMinutes;
+      return minutes < 1 ? '$clock · just now' : '$clock · $minutes min ago';
+    }
+
     final lastSync = _queue.lastSync;
+    final unchecked = _uncheckedCount;
     return _Page(
       status: _statusStrip(),
       heading: 'Waiting guests (${_queue.scans.length})',
       body: [
         Text(
           lastSync == null
-              ? 'No successful sync yet'
-              : 'Last successful sync: ${formatTime(lastSync)}',
+              ? 'Not checked with the service yet'
+              : 'Last checked ${when(lastSync)}',
+          style: const TextStyle(color: Palette.muted),
         ),
-        if (_syncing) const LinearProgressIndicator(),
-        if (_syncError case final error?)
-          Semantics(liveRegion: true, child: Text(error)),
-        if (_pendingConfirmation) _recoveryAction(live),
-        for (final scan in _queue.scans)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Scanned ${formatTime(scan.time)}'),
-                  if (_queueResults[scan]?.card case final card?)
-                    Text(
-                      card.drinksLeft == 0
-                          ? '${card.name} · No drinks left'
-                          : '${card.name} · Ready to verify',
-                    )
-                  else
-                    Text(_queueResults[scan]?.refusal ?? 'Not checked yet'),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (_queueResults[scan]?.card case final card?)
-                        AppButton(
-                          height: 44,
-                          expand: false,
-                          onPressed: _pendingConfirmation
-                              ? null
-                              : () => _showGuest(scan, card),
-                          child: const Text('Verify guest'),
-                        ),
-                      AppButton(
-                        height: 44,
-                        expand: false,
-                        onPressed: () => _dismiss(live, scan),
-                        child: const Text('Remove'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+        const SizedBox(height: 16),
+        if (_syncing) ...[
+          const LinearProgressIndicator(),
+          const SizedBox(height: 12),
+        ],
+        if (_syncError case final error?) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              CardFailure(error).said,
+              style: const TextStyle(color: Palette.danger),
             ),
           ),
+          const SizedBox(height: 12),
+        ],
+        if (_pendingConfirmation) ...[
+          _recoveryAction(live),
+          const SizedBox(height: 12),
+        ],
+        for (final (index, scan) in _queue.scans.indexed) ...[
+          _QueueRow(
+            number: index + 1,
+            when: when(scan.time),
+            result: _queueResults[scan],
+            onVerify: _pendingConfirmation
+                ? null
+                : (card) => _showGuest(scan, card),
+            onRemove: () => _dismiss(live, scan),
+          ),
+          const SizedBox(height: 12),
+        ],
       ],
       actions: [
         AppButton(
-          tone: AppButtonTone.primary,
+          // The main action only while some guests are still unchecked.
+          tone: unchecked > 0 ? AppButtonTone.primary : AppButtonTone.secondary,
           onPressed: _syncing || _queue.scans.isEmpty ? null : _syncQueue,
           child: const Text('Check now'),
         ),
@@ -1459,6 +1461,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       ],
     );
   }
+
+  /// Saved scans the service has not looked at yet.
+  int get _uncheckedCount =>
+      _queue.scans.where((scan) => _queueResults[scan] == null).length;
 
   Widget _camera(BuildContext context, ValueChanged<String> onScanned) {
     return _CameraView(
@@ -2128,6 +2134,119 @@ class _Toast extends StatelessWidget {
   }
 }
 
+/// One saved scan: who it is, when it was scanned, and what can be done.
+class _QueueRow extends StatelessWidget {
+  const _QueueRow({
+    required this.number,
+    required this.when,
+    required this.result,
+    required this.onVerify,
+    required this.onRemove,
+  });
+
+  final int number;
+  final String when;
+  final ({GuestCard? card, String? refusal})? result;
+  final ValueChanged<GuestCard>? onVerify;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final card = result?.card;
+    // A refusal, or a card with nothing left, can only be removed.
+    final refusal = switch (result) {
+      (refusal: final String reason, card: _) => CardFailure(reason).said,
+      (card: final GuestCard card, refusal: null) when card.drinksLeft == 0 =>
+        const CardFailure('No drinks left').said,
+      _ => null,
+    };
+    final ready = card != null && refusal == null;
+    final verify = onVerify;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Palette.white,
+        border: Border.all(color: Palette.border),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 12,
+              children: [
+                Text(
+                  '#$number',
+                  style: const TextStyle(
+                    color: Palette.muted,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      Text(
+                        card?.name ??
+                            (refusal != null
+                                ? "Don't serve"
+                                : 'Not checked yet'),
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(when, style: const TextStyle(color: Palette.muted)),
+                      if (refusal != null)
+                        Text(
+                          refusal,
+                          style: const TextStyle(
+                            color: Palette.danger,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (ready)
+                  AppButton(
+                    tone: AppButtonTone.inverse,
+                    height: 44,
+                    expand: false,
+                    onPressed: verify == null ? null : () => verify(card),
+                    child: const Text('Verify'),
+                  ),
+                TextButton(
+                  onPressed: onRemove,
+                  style: TextButton.styleFrom(
+                    foregroundColor: Palette.ink,
+                    minimumSize: const Size(64, 44),
+                    textStyle: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  child: const Text('Remove'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Drinks left as a plain number: no tint, because it is not a decision.
 class _DrinksLeft extends StatelessWidget {
   const _DrinksLeft(this.left);
 

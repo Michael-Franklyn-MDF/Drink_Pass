@@ -414,10 +414,16 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(backend.lookups, ['first', 'first', 'first', 'expired']);
-    expect(find.text('Alex Kamau · Ready to verify'), findsOneWidget);
-    expect(find.text('This pass has expired'), findsOneWidget);
-    expect(find.textContaining('Last successful sync:'), findsOneWidget);
-    expect(find.text('Online · 2 not checked'), findsOneWidget);
+    // Rows are numbered in scan order, with the guest's name once checked.
+    expect(find.text('#1'), findsOneWidget);
+    expect(find.text('#2'), findsOneWidget);
+    expect(find.text('Alex Kamau'), findsOneWidget);
+    expect(find.text('This card has expired.'), findsOneWidget);
+    // Only the guest who can be served gets a Verify button.
+    expect(find.text('Verify'), findsOneWidget);
+    expect(find.byType(Card), findsNothing);
+    expect(find.textContaining('Last checked'), findsOneWidget);
+    expect(find.text('Online · 2 waiting'), findsOneWidget);
     expect(backend.confirmations, isEmpty);
 
     await tester.pump(const Duration(seconds: 30));
@@ -427,7 +433,7 @@ void main() {
     await tester.tap(find.text('Remove').last);
     await tester.pumpAndSettle();
     expect(find.text('Waiting guests (1)'), findsOneWidget);
-    await tester.tap(find.text('Verify guest'));
+    await tester.tap(find.text('Verify'));
     await tester.pumpAndSettle();
     expect(backend.confirmations, isEmpty);
     await tester.tap(find.text('Confirm drink'));
@@ -577,7 +583,7 @@ void main() {
     await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
     expect(backend.lookups, ['first', 'first']);
-    expect(find.text('Online · 1 not checked'), findsOneWidget);
+    expect(find.text('Online · 1 waiting'), findsOneWidget);
     expect(backend.confirmations, isEmpty);
   });
 
@@ -601,8 +607,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(afterRestart.lookups, ['first']);
     expect(afterRestart.confirmations, isEmpty);
-    expect(find.text('1 guest not checked yet'), findsOneWidget);
-    expect(find.text('Online · 1 not checked'), findsOneWidget);
+    // Checked but not yet served: still waiting, no longer unchecked.
+    expect(find.text('1 waiting guest'), findsOneWidget);
+    expect(find.text('Online · 1 waiting'), findsOneWidget);
+  });
+
+  testWidgets('a waiting guest with no drinks left cannot be verified', (
+    tester,
+  ) async {
+    final store = _MemoryStore(null);
+    await _QueueBackend(store).queueScan('first', DateTime.now());
+    final backend = _QueueBackend(store, drinksLeft: 0)..online = true;
+    await tester.pumpWidget(DrinkPassApp(backend: backend));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1 waiting guest'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Waiting guests (1)'), findsOneWidget);
+    expect(find.text('#1'), findsOneWidget);
+    expect(find.text('Alex Kamau'), findsOneWidget);
+    expect(find.text('No drinks left on this card.'), findsOneWidget);
+    expect(find.text('Verify'), findsNothing);
+    expect(find.text('Remove'), findsOneWidget);
+    // Everything is checked, so Check now is no longer the main action.
+    expect(find.widgetWithText(FilledButton, 'Check now'), findsNothing);
   });
 
   testWidgets(
@@ -811,13 +839,14 @@ void _frameLayoutTest(double textScale) => testWidgets(
 );
 
 class _QueueBackend extends LiveBackend {
-  _QueueBackend(ConfirmationStore store)
+  _QueueBackend(ConfirmationStore store, {this.drinksLeft = 5})
     : super(
         Uri.parse('https://example.invalid/functions/v1/'),
         'key',
         store: store,
       );
 
+  final int drinksLeft;
   final lookups = <String>[];
   final confirmations = <String>[];
   bool online = false;
@@ -829,7 +858,13 @@ class _QueueBackend extends LiveBackend {
     if (!online)
       throw const CardFailure('Connection interrupted', retryable: true);
     if (qr == 'expired') throw const CardFailure('This pass has expired');
-    return const GuestCard('Alex Kamau', null, 'Operations', 'Blue · Staff', 5);
+    return GuestCard(
+      'Alex Kamau',
+      null,
+      'Operations',
+      'Blue · Staff',
+      drinksLeft,
+    );
   }
 
   @override

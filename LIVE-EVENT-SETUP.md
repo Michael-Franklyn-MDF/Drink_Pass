@@ -181,8 +181,8 @@ The event phones are registered to the **real** event. They can look up its card
 - [ ] **Network:** every phone shows **Online** at its bar position.
 - [ ] **Offline queue:**
   1. Turn off Wi-Fi and data, then scan a card. The strip shows **Offline · 1 not checked**.
-  2. Turn the network back on and leave the app open without tapping anything. Within 30 seconds it should retry by itself, and the strip should show **Online · 1 not checked**.
-  3. Tap the strip: the guest shows as "Ready to verify". Tap **Remove**. Don't confirm.
+  2. Turn the network back on and leave the app open without tapping anything. Within 30 seconds it should retry by itself, and the strip should show **Online · 1 waiting**.
+  3. Tap the strip: the guest's name shows with a **Verify** button. Tap **Remove**. Don't confirm.
 
 **On the rehearsal phones (confirms test drinks):**
 
@@ -214,7 +214,7 @@ The event phones are registered to the **real** event. They can look up its card
 > 5. **Red "Don't serve"** → **do not serve.** The screen says why (no drinks left, last drink less than 5 minutes ago, card not valid).
 > 6. **Amber "Not checked yet"** → do not serve yet. Tap **Try again**, or **Scan next** to move on.
 >
-> **Strip says Offline:** keep scanning. Cards are saved as "not checked yet". When it says Online again, tap **Waiting guests** → **Verify guest** → **Confirm drink** for each. **Never serve from a saved scan alone.** Wait for green.
+> **Strip says Offline:** keep scanning. Cards are saved as "not checked yet". When it says Online again, tap **Waiting guests** → **Verify** → **Confirm drink** for each. **Never serve from a saved scan alone.** Wait for green.
 >
 > **"Last drink not confirmed" appears:** tap **Check last drink** before anything else. If it shows green, check whether that guest already got their drink before serving.
 >
