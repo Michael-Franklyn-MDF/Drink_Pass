@@ -480,7 +480,7 @@ function GuestCard({ guest, onManage }) {
           <h2 className="guest-card-name">{guest.fullName}</h2>
           <p className="guest-card-meta">{guest.identifier} · {guest.department}</p>
         </div>
-        <span className="guest-type">{manager ? "Manager" : "Staff"}</span>
+        <span className={`guest-type${manager ? " is-manager" : ""}`}>{manager ? "Manager" : "Staff"}</span>
       </div>
       <div className="guest-card-bottom">
         <span className={`guest-balance${!manager && remaining === 0 ? " is-empty" : ""}`}>
