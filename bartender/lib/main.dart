@@ -540,7 +540,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   bool _recovering = false;
 
   ScanQueue _queue = const ScanQueue();
-  final _queueResults = <QueuedScan, ({GuestCard? card, String? refusal})>{};
+  final _queueResults =
+      <QueuedScan, ({GuestCard? card, CardFailure? refusal})>{};
   bool _showQueue = false;
   // The camera reads a card many times a second. A saved card that stays in
   // view is ignored until it has been out of view for [holdFor].
@@ -657,7 +658,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         if (!_foreground || session != _foregroundSession) return;
         if (!_queue.scans.contains(scan)) continue;
         GuestCard? card;
-        String? refusal;
+        CardFailure? refusal;
         try {
           card = await live.lookup(scan.qr);
         } on CardFailure catch (failure) {
@@ -665,7 +666,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
             if (mounted) setState(() => _offline = true);
             rethrow;
           }
-          refusal = failure.reason;
+          refusal = failure;
         }
         if (!mounted) return;
         setState(() {
@@ -2250,7 +2251,7 @@ class _QueueRow extends StatelessWidget {
 
   final int number;
   final String when;
-  final ({GuestCard? card, String? refusal})? result;
+  final ({GuestCard? card, CardFailure? refusal})? result;
   final ValueChanged<GuestCard>? onVerify;
   final VoidCallback onRemove;
 
@@ -2259,13 +2260,14 @@ class _QueueRow extends StatelessWidget {
     final card = result?.card;
     // A refusal, or a card with nothing left, can only be removed.
     final refusal = switch (result) {
-      (refusal: final String reason, card: _) => CardFailure(reason).said,
+      (refusal: final CardFailure failure, card: _) => failure.said,
       (card: final GuestCard card, refusal: null) when card.drinksLeft == 0 =>
         const CardFailure('No drinks left').said,
       _ => null,
     };
     final ready = card != null && refusal == null;
     final verify = onVerify;
+    final next = result?.refusal?.nextDrinkAt;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Palette.white,
@@ -2306,6 +2308,15 @@ class _QueueRow extends StatelessWidget {
                           style: const TextStyle(
                             color: Palette.danger,
                             fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      if (next != null)
+                        Text(
+                          'Next drink from '
+                          '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(next))}',
+                          style: const TextStyle(
+                            color: Palette.danger,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                     ],

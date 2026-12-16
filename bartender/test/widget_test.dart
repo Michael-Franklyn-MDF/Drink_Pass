@@ -546,6 +546,47 @@ void main() {
     expect(find.text('Back to list'), findsOneWidget);
   });
 
+  testWidgets('waiting guests refused for the cooldown say when to come back', (
+    tester,
+  ) async {
+    final backend = _QueueBackend(_MemoryStore(null));
+    var nextQr = 'cooling';
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: backend,
+        scannerBuilder: (_, scanned) => TextButton(
+          onPressed: () => scanned(nextQr),
+          child: const Text('Read card'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    _readCard(tester);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    nextQr = 'cooling-untimed';
+    _readCard(tester);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+
+    backend.online = true;
+    await tester.tap(find.text('Offline · 2 not checked'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check now'));
+    await tester.pumpAndSettle();
+
+    expect(backend.lookups, containsAll(['cooling', 'cooling-untimed']));
+    expect(
+      find.text('Last drink was less than 5 minutes ago.'),
+      findsNWidgets(2),
+    );
+    // Only the server answer that carried the time shows it.
+    expect(find.text('Next drink from 9:14 PM'), findsOneWidget);
+    expect(find.text('Verify'), findsNothing);
+  });
+
   testWidgets('a saved card held in view or scanned again does not flicker', (
     tester,
   ) async {
@@ -979,6 +1020,15 @@ class _QueueBackend extends LiveBackend {
     if (!online)
       throw const CardFailure('Connection interrupted', retryable: true);
     if (qr == 'expired') throw const CardFailure('This pass has expired');
+    if (qr == 'cooling') {
+      throw CardFailure(
+        'Please wait five minutes between drinks',
+        nextDrinkAt: DateTime(2026, 12, 16, 21, 14),
+      );
+    }
+    if (qr == 'cooling-untimed') {
+      throw const CardFailure('Please wait five minutes between drinks');
+    }
     return GuestCard(
       'Alex Kamau',
       null,
