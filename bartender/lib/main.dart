@@ -507,8 +507,6 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   ScanQueue _queue = const ScanQueue();
   final _queueResults = <QueuedScan, ({GuestCard? card, String? refusal})>{};
   bool _showQueue = false;
-  bool _savedScan = false;
-  bool _alreadySaved = false;
   // The camera reads a card many times a second. A saved card that stays in
   // view is ignored until it has been out of view for [holdFor].
   ({String qr, DateTime seen})? _heldCard;
@@ -520,11 +518,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   int _foregroundSession = 0;
   Timer? _syncTimer;
 
-  // A successful drink shows as a toast over the next screen.
-  ({ServedDrink served, int? drinksLeft})? _toast;
+  // A recorded drink, or a scan saved without a check, shows as a toast over
+  // the next screen.
+  _ToastMessage? _toast;
   int _toastId = 0;
   Timer? _toastTimer;
   static const toastFor = Duration(seconds: 4);
+  static const savedToastFor = Duration(seconds: 3);
   // The app only learns the network is back by trying a request, so retry
   // saved scans often. With nothing saved, a tick makes no request.
   static const syncEvery = Duration(seconds: 30);
@@ -709,15 +709,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           time.difference(held.seen) < holdFor) {
         return;
       }
-      HapticFeedback.heavyImpact();
       _track('scan_already_saved', {'queue_size': _queue.scans.length});
       setState(() {
         _lastScanned = qr;
-        _savedScan = true;
-        _alreadySaved = true;
         _refusal = null;
         _retry = null;
       });
+      _showSaved(already: true);
       return;
     }
     _lastScanned = qr;
@@ -780,14 +778,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       'reason': reason,
       'queue_size': queue.scans.length,
     });
-    if (mounted)
-      setState(() {
-        _queue = queue;
-        _savedScan = queue.scans.any((scan) => scan.qr == qr);
-        _alreadySaved = false;
-        _heldCard = (qr: qr, seen: DateTime.now());
-        _showQueue = false;
-      });
+    if (!mounted) return;
+    setState(() {
+      _queue = queue;
+      _heldCard = (qr: qr, seen: DateTime.now());
+      _showQueue = false;
+    });
+    if (queue.scans.any((scan) => scan.qr == qr)) _showSaved(already: false);
   }
 
   Future<void> _confirm() => _run(() async {
@@ -885,7 +882,21 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _toastTimer = Timer(toastFor, _hideToast);
     setState(() {
       _lastDrink = (guest: served.guest, time: served.time);
-      _toast = (served: served, drinksLeft: drinksLeft);
+      _toast = _DrinkRecorded(served, drinksLeft);
+      _toastId++;
+    });
+  }
+
+  /// Amber: the scan is waiting, so the guest must not be served yet.
+  void _showSaved({required bool already}) {
+    // A card scanned again on purpose gets a firmer tap than a new save.
+    already
+        ? HapticFeedback.heavyImpact()
+        : HapticFeedback.warningNotification();
+    _toastTimer?.cancel();
+    _toastTimer = Timer(savedToastFor, _hideToast);
+    setState(() {
+      _toast = _ScanSaved(already: already);
       _toastId++;
     });
   }
@@ -901,8 +912,6 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _served = null;
     _refusal = null;
     _retry = null;
-    _savedScan = false;
-    _alreadySaved = false;
     _recovering = false;
   });
 
@@ -978,10 +987,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                           ),
                         ),
                   child: switch (_toast) {
-                    final toast? => _SuccessToast(
+                    final toast? => _Toast(
                       key: ValueKey(_toastId),
-                      served: toast.served,
-                      drinksLeft: toast.drinksLeft,
+                      message: toast,
                       onDismiss: _hideToast,
                     ),
                     null => const SizedBox.shrink(),
@@ -1117,6 +1125,15 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          // Anything waiting on the bartender comes first.
+                          if (live != null && _pendingConfirmation) ...[
+                            _recoveryAction(live),
+                            const SizedBox(height: 12),
+                          ],
+                          if (live != null && _queue.scans.isNotEmpty) ...[
+                            _waitingBanner(),
+                            const SizedBox(height: 16),
+                          ],
                           const Text(
                             'Scan a card',
                             style: TextStyle(
@@ -1126,30 +1143,6 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                           ),
                           const SizedBox(height: 4),
                           const Text('Place the QR code inside the frame.'),
-                          if (_savedScan)
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _alreadySaved
-                                    ? 'Already saved. This guest is waiting to sync.'
-                                    : 'Saved for sync. Wait for confirmation before serving.',
-                              ),
-                            ),
-                          if (live != null && _pendingConfirmation)
-                            _recoveryAction(live),
-                          // The status strip also opens the queue, so this only
-                          // shows when scans are waiting.
-                          if (live != null && _queue.scans.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: AppButton(
-                                onPressed: () =>
-                                    setState(() => _showQueue = true),
-                                child: Text(
-                                  'Scan queue (${_queue.scans.length})',
-                                ),
-                              ),
-                            ),
                           if (widget.backend is DemoBackend)
                             Padding(
                               padding: const EdgeInsets.only(top: 12),
@@ -1179,7 +1172,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       status = (label: 'Demo · drinks are simulated', dot: Palette.subtle);
     } else {
       final suffix = waiting == 0 ? '' : ' · $waiting waiting';
-      status = _syncing
+      status = _pendingConfirmation
+          ? (label: 'Last drink not confirmed$suffix', dot: Palette.amber)
+          : _syncing
           ? (label: 'Syncing…$suffix', dot: Palette.syncing)
           : _offline || live.reachable.value == false
           ? (label: 'Offline$suffix', dot: Palette.offline)
@@ -1205,19 +1200,95 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   }
 
   // Full width and 52 tall, like the other buttons on the scanner card.
-  Widget _recoveryAction(LiveBackend live) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const Text(
-        'Resolve the previous confirmation before confirming another drink.',
-      ),
-      const SizedBox(height: 12),
-      AppButton(
-        onPressed: () => _recover(live),
-        child: const Text('Recover confirmation'),
-      ),
-    ],
+  /// A drink whose confirmation never came back blocks every other drink,
+  /// so it is the loudest thing wherever it shows.
+  Widget _recoveryAction(LiveBackend live) => Theme(
+    data: AppTheme.field(Palette.amber),
+    child: Builder(
+      builder: (context) {
+        final text = Theme.of(context).textTheme;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: Palette.amber,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  spacing: 10,
+                  children: [
+                    const Icon(Icons.sync_problem, color: Palette.black),
+                    Expanded(
+                      child: Text(
+                        'Last drink not confirmed',
+                        style: text.titleLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Check it before serving anyone else.',
+                  style: text.bodyLarge,
+                ),
+                const SizedBox(height: 12),
+                AppButton(
+                  tone: AppButtonTone.inverse,
+                  onPressed: () => _recover(live),
+                  child: const Text('Check last drink'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
   );
+
+  /// Scans saved while offline. Opens the queue.
+  Widget _waitingBanner() {
+    final waiting = _queue.scans.length;
+    final label = waiting == 1
+        ? '1 guest not checked yet'
+        : '$waiting guests not checked yet';
+    return Semantics(
+      button: true,
+      child: Material(
+        color: Palette.amber,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: () => setState(() => _showQueue = true),
+          borderRadius: BorderRadius.circular(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+              child: Row(
+                spacing: 10,
+                children: [
+                  const Icon(Icons.schedule, color: Palette.black),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: const TextStyle(
+                        color: Palette.black,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, color: Palette.black),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _queueScreen(BuildContext context, LiveBackend live) {
     final localization = MaterialLocalizations.of(context);
@@ -1777,35 +1848,64 @@ class _IslandClipper extends CustomClipper<RRect> {
   bool shouldReclip(_IslandClipper old) => old.t != t;
 }
 
-class _SuccessToast extends StatelessWidget {
-  const _SuccessToast({
-    super.key,
-    required this.served,
-    required this.drinksLeft,
-    required this.onDismiss,
-  });
+/// What the toast at the top of the screen says.
+sealed class _ToastMessage {
+  const _ToastMessage();
+}
 
+/// Green: the drink is recorded, so serve it.
+final class _DrinkRecorded extends _ToastMessage {
+  const _DrinkRecorded(this.served, this.drinksLeft);
   final ServedDrink served;
   final int? drinksLeft;
+}
+
+/// Amber: the scan was saved without a check, so don't serve yet.
+final class _ScanSaved extends _ToastMessage {
+  const _ScanSaved({required this.already});
+  final bool already;
+}
+
+class _Toast extends StatelessWidget {
+  const _Toast({super.key, required this.message, required this.onDismiss});
+
+  final _ToastMessage message;
   final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    final details = [
-      if (served.staffId case final id?) 'Staff ID $id',
-      switch (drinksLeft) {
-        null => 'No drink limit',
-        0 => 'No drinks left',
-        1 => '1 drink left',
-        final left => '$left drinks left',
-      },
-    ].join(' · ');
+    final (fill, ink, icon, label, headline, details) = switch (message) {
+      _DrinkRecorded(:final served, :final drinksLeft) => (
+        Palette.success,
+        Colors.white,
+        Icons.check,
+        'Drink recorded',
+        served.guest,
+        [
+          if (served.staffId case final id?) 'Staff ID $id',
+          switch (drinksLeft) {
+            null => 'No drink limit',
+            0 => 'No drinks left',
+            1 => '1 drink left',
+            final left => '$left drinks left',
+          },
+        ].join(' · '),
+      ),
+      _ScanSaved(:final already) => (
+        Palette.amber,
+        Palette.black,
+        Icons.schedule,
+        already ? 'Already saved' : 'Saved',
+        'Not checked yet',
+        "Don't serve until it's checked.",
+      ),
+    };
     return Semantics(
       liveRegion: true,
       button: true,
       hint: 'Dismiss',
       child: Material(
-        color: Palette.success,
+        color: fill,
         elevation: 10,
         shadowColor: Colors.black54,
         borderRadius: BorderRadius.circular(20),
@@ -1817,31 +1917,28 @@ class _SuccessToast extends StatelessWidget {
             child: Row(
               spacing: 14,
               children: [
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                  ),
+                DecoratedBox(
+                  decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
                   child: Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Icon(Icons.check, color: Palette.success, size: 28),
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(icon, color: fill, size: 28),
                   ),
                 ),
                 Expanded(
                   child: DefaultTextStyle.merge(
-                    style: const TextStyle(color: Colors.white, height: 1.25),
+                    style: TextStyle(color: ink, height: 1.25),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Drink recorded',
-                          style: TextStyle(
-                            fontSize: 14,
+                        Text(
+                          label,
+                          style: const TextStyle(
+                            fontSize: 15,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         Text(
-                          served.guest,
+                          headline,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -1851,9 +1948,9 @@ class _SuccessToast extends StatelessWidget {
                         ),
                         Text(
                           details,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Color(0xd9ffffff),
+                          style: TextStyle(
+                            fontSize: 15,
+                            color: ink.withValues(alpha: 0.85),
                           ),
                         ),
                       ],

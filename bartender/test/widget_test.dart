@@ -189,7 +189,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Read card'));
+    _readCard(tester);
     await tester.pumpAndSettle();
 
     final confirm = find.widgetWithText(FilledButton, 'Confirm drink');
@@ -212,7 +212,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Read card'));
+    _readCard(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('No drinks left'), findsOneWidget);
@@ -238,19 +238,19 @@ void main() {
         ),
       );
       expect(find.text('Read card'), findsOneWidget);
-      await tester.tap(find.text('Read card'));
+      _readCard(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Scan another card'));
       await tester.pumpAndSettle();
 
       expect(find.text('Read card'), findsOneWidget);
-      await tester.tap(find.text('Read card'));
+      _readCard(tester);
       await tester.pumpAndSettle();
       expect(backend.lookups, ['first']);
       expect(find.text('Scan a card'), findsOneWidget);
 
       nextQr = 'second';
-      await tester.tap(find.text('Read card'));
+      _readCard(tester);
       await tester.pumpAndSettle();
       expect(backend.lookups, ['first', 'second']);
       expect(find.text('Verify guest'), findsOneWidget);
@@ -350,21 +350,21 @@ void main() {
 
     Future<void> scan(String qr) async {
       nextQr = qr;
-      await tester.tap(find.text('Read card'));
+      _readCard(tester);
       await tester.pumpAndSettle();
     }
 
     await scan('first');
-    expect(
-      find.text('Saved for sync. Wait for confirmation before serving.'),
-      findsOneWidget,
-    );
+    expect(find.text('Not checked yet'), findsOneWidget);
     await scan('expired');
     await scan('first');
     expect(backend.lookups, ['first']);
-    expect(find.text('Scan queue (2)'), findsOneWidget);
+    expect(find.text('2 guests not checked yet'), findsOneWidget);
     expect(find.text('Offline · 2 waiting'), findsOneWidget);
 
+    // The saved-scan toast covers the status strip until it goes.
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Offline · 2 waiting'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sync now'));
@@ -439,7 +439,7 @@ void main() {
 
     Future<void> read(String qr) async {
       nextQr = qr;
-      await tester.tap(find.text('Read card'));
+      _readCard(tester);
       await tester.pump();
       // The scanner stays up: no spinner replaces it for a saved card.
       expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -449,7 +449,7 @@ void main() {
 
     Future<void> scanNew(String qr) async {
       nextQr = qr;
-      await tester.tap(find.text('Read card'));
+      _readCard(tester);
       await tester.pumpAndSettle();
     }
 
@@ -459,28 +459,64 @@ void main() {
       await read('first');
     }
     expect(backend.lookups, ['first']);
-    expect(
-      find.text('Saved for sync. Wait for confirmation before serving.'),
-      findsOneWidget,
-    );
-    expect(haptics, isEmpty);
+    expect(find.text('Not checked yet'), findsOneWidget);
+    expect(haptics, ['HapticFeedbackType.warningNotification']);
 
     // Another card, then the first card again on purpose.
     await scanNew('second');
     await read('first');
-    expect(
-      find.text('Already saved. This guest is waiting to sync.'),
-      findsOneWidget,
-    );
-    expect(haptics, ['HapticFeedbackType.heavyImpact']);
+    expect(find.text('Already saved'), findsOneWidget);
+    expect(haptics.last, 'HapticFeedbackType.heavyImpact');
+    expect(haptics, hasLength(3));
     // Held in view, it stays quiet.
     for (var i = 0; i < 5; i++) {
       await read('first');
     }
-    expect(haptics, ['HapticFeedbackType.heavyImpact']);
+    expect(haptics.last, 'HapticFeedbackType.heavyImpact');
+    expect(haptics, hasLength(3));
     // Once offline, new cards are saved without a lookup.
     expect(backend.lookups, ['first']);
-    expect(find.text('Scan queue (2)'), findsOneWidget);
+    expect(find.text('2 guests not checked yet'), findsOneWidget);
+  });
+
+  testWidgets('a saved scan shows amber until the queue is empty', (
+    tester,
+  ) async {
+    final backend = _QueueBackend(_MemoryStore(null));
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: backend,
+        scannerBuilder: (_, scanned) => TextButton(
+          onPressed: () => scanned('first'),
+          child: const Text('Read card'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    _readCard(tester);
+    await tester.pumpAndSettle();
+
+    // An amber toast, then a banner that stays while the guest waits.
+    expect(find.text('Saved'), findsOneWidget);
+    expect(find.text('Not checked yet'), findsOneWidget);
+    expect(find.text("Don't serve until it's checked."), findsOneWidget);
+    expect(find.text('1 guest not checked yet'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('Not checked yet'), findsNothing);
+    expect(find.text('1 guest not checked yet'), findsOneWidget);
+
+    // With the only waiting scan removed, nothing says "not checked" on
+    // the scanner.
+    await tester.tap(find.text('1 guest not checked yet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dismiss'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Back to scanner'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan a card'), findsOneWidget);
+    expect(find.textContaining('not checked yet'), findsNothing);
+    expect(find.textContaining('Not checked yet'), findsNothing);
   });
 
   testWidgets('a saved scan syncs within 30 seconds of the network returning', (
@@ -497,7 +533,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Read card'));
+    _readCard(tester);
     await tester.pumpAndSettle();
     expect(find.text('Offline · 1 waiting'), findsOneWidget);
 
@@ -531,7 +567,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(afterRestart.lookups, ['first']);
     expect(afterRestart.confirmations, isEmpty);
-    expect(find.text('Scan queue (1)'), findsOneWidget);
+    expect(find.text('1 guest not checked yet'), findsOneWidget);
     expect(find.text('Online · 1 waiting'), findsOneWidget);
   });
 
@@ -561,13 +597,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Scan a card'), findsOneWidget);
+      // In the sheet's amber block and in the status strip.
+      expect(find.text('Last drink not confirmed'), findsNWidgets(2));
       // Nothing is waiting yet, so the queue button stays hidden.
-      expect(find.textContaining('Scan queue'), findsNothing);
+      expect(find.textContaining('not checked yet'), findsNothing);
       await tester.tap(find.text('Read next card'));
       await tester.pumpAndSettle();
-      expect(find.text('Scan queue (1)'), findsOneWidget);
+      expect(find.text('1 guest not checked yet'), findsOneWidget);
       expect(find.text('Confirm drink'), findsNothing);
-      await tester.tap(find.text('Recover confirmation'));
+      await tester.tap(find.text('Check last drink'));
       await tester.pumpAndSettle();
       expect(find.text('Test Guest'), findsOneWidget);
       expect(
@@ -580,7 +618,7 @@ void main() {
       await tester.tap(find.text('Acknowledge and scan next'));
       await tester.pumpAndSettle();
       expect(store.state.pending, isNull);
-      expect(find.text('Scan queue (1)'), findsOneWidget);
+      expect(find.text('1 guest not checked yet'), findsOneWidget);
       expect(find.text('Scan a card'), findsOneWidget);
     },
   );
@@ -644,10 +682,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Read card'));
+    _readCard(tester);
     await tester.pumpAndSettle();
     nextQr = 'second';
-    await tester.tap(find.text('Read card'));
+    _readCard(tester);
     await tester.pumpAndSettle();
 
     expect(analytics.names, [
@@ -663,6 +701,9 @@ void main() {
     expect(analytics.events[2].properties['queue_size'], 2);
 
     backend.online = true;
+    // The saved-scan toast covers the status strip until it goes.
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Offline'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sync now'));
@@ -762,3 +803,9 @@ class _RecordingAnalytics implements Analytics {
   void track(String event, [Map<String, Object> properties = const {}]) =>
       events.add((name: event, properties: properties));
 }
+
+/// Reads a card with the fake scanner. It calls the button directly, because
+/// a toast can cover where the button sits in a test window.
+void _readCard(WidgetTester tester) => tester
+    .widget<TextButton>(find.widgetWithText(TextButton, 'Read card'))
+    .onPressed!();
