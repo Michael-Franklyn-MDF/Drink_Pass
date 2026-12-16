@@ -4,6 +4,15 @@ import writeWorkbook from "write-excel-file/node";
 import QRCode from "qrcode";
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync, zipSync } from "fflate";
+import jsQR from "jsqr";
+import { PNG } from "pngjs";
+
+// A downloaded card is a 1296 x 816 PNG (CR80 at about 384 dpi) whose QR still scans.
+function readCard(bytes) {
+  const png = PNG.sync.read(Buffer.from(bytes));
+  expect([png.width, png.height]).toEqual([1296, 816]);
+  return jsQR(new Uint8ClampedArray(png.data), png.width, png.height)?.data;
+}
 
 async function seedRehearsalVoucher(page) {
   const guest = {
@@ -380,12 +389,13 @@ test("live Admin views, downloads and deliberately replaces a guest QR", async (
   const row = guestCard(page, /Test Staff/);
   await row.getByRole("button", { name: "Manage QR for Test Staff" }).click();
   const dialog = page.getByRole("dialog", { name: "Guest QR code" });
-  const qr = dialog.getByRole("img", { name: "QR code for Test Staff" });
+  const qr = dialog.getByRole("img", { name: "Drink Pass card for Test Staff" });
   await expect(qr).toBeVisible();
   const currentImage = await qr.getAttribute("src");
   const download = page.waitForEvent("download");
-  await dialog.getByRole("link", { name: "Download QR" }).click();
-  expect((await download).suggestedFilename()).toBe("drink-pass-STAFF-QR.png");
+  await dialog.getByRole("link", { name: "Download card" }).click();
+  expect((await download).suggestedFilename()).toBe("drink-pass-card-STAFF-QR.png");
+  expect(readCard(await readFile(await (await download).path()))).toBe("v1." + original + ".signed");
   await dialog.getByRole("button", { name: "Regenerate QR" }).click();
   await expect(dialog.getByText("The previous QR will stop working.")).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -403,7 +413,7 @@ test("live Admin views, downloads and deliberately replaces a guest QR", async (
   await expect(row.getByText("4 left")).toBeVisible();
 });
 
-test("live Admin downloads every guest QR as a ZIP for printing", async ({ page }) => {
+test("live Admin downloads every guest card as a ZIP for printing", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const event = {
     id: "10000000-1000-4000-8000-000000000001",
@@ -438,28 +448,30 @@ test("live Admin downloads every guest QR as a ZIP for printing", async ({ page 
   await page.goto("/admin?event=" + event.id);
   await page.getByRole("button", { name: "Guests", exact: true }).click();
 
-  await page.getByRole("button", { name: "Download all QR codes" }).click();
-  const dialog = page.getByRole("dialog", { name: "Download all QR codes" });
-  await expect(dialog.getByText("Every QR code works as a drink pass.")).toBeVisible();
+  await page.getByRole("button", { name: "Download all cards" }).click();
+  const dialog = page.getByRole("dialog", { name: "Download all cards" });
+  await expect(dialog.getByText("Every card works as a drink pass.")).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(requests).toHaveLength(0);
 
-  await page.getByRole("button", { name: "Download all QR codes" }).click();
+  await page.getByRole("button", { name: "Download all cards" }).click();
   const pendingDownload = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Download ZIP" }).click();
   const download = await pendingDownload;
-  expect(download.suggestedFilename()).toBe("drink-pass-qr-codes-staff-party-2026.zip");
+  expect(download.suggestedFilename()).toBe("drink-pass-cards-staff-party-2026.zip");
   expect(requests).toEqual([{ p_event: event.id }]);
-  await expect(dialog.getByText("Downloaded 2 QR codes. 1 new QR was issued for guests who had none.")).toBeVisible();
+  await expect(dialog.getByText("Downloaded 2 cards. 1 new QR was issued for guests who had none.")).toBeVisible();
   await expect(dialog.getByText(/Old Guest · STF-001 · QR has expired/)).toBeVisible();
 
   const zip = unzipSync(await readFile(await download.path()));
   expect(Object.keys(zip).sort()).toEqual([
-    "cards.csv", "qr-codes/MGR-001_Sam-Kato_gold.png", "qr-codes/STF-042_Alex-Kamau_blue.png", "skipped-guests.csv",
+    "cards.csv", "cards/MGR-001_Sam-Kato_gold.png", "cards/STF-042_Alex-Kamau_blue.png", "skipped-guests.csv",
   ]);
+  expect(readCard(zip["cards/MGR-001_Sam-Kato_gold.png"])).toBe(cards[0].qr);
+  expect(readCard(zip["cards/STF-042_Alex-Kamau_blue.png"])).toBe(cards[1].qr);
   const csv = strFromU8(zip["cards.csv"]).replace(/^\uFEFF/, "").trim().split("\r\n");
   expect(csv).toEqual([
-    "Staff ID,Full name,Department,Guest type,Card colour,QR image,QR text",
+    "Staff ID,Full name,Department,Guest type,Card colour,Card image,QR text",
     `MGR-001,Sam Kato,Ops,Manager,Gold,MGR-001_Sam-Kato_gold.png,${cards[0].qr}`,
     `STF-042,Alex Kamau,Ops,Staff,Blue,STF-042_Alex-Kamau_blue.png,${cards[1].qr}`,
   ]);
