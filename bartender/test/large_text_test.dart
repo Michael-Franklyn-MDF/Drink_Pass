@@ -23,7 +23,7 @@ void main() {
 
   testWidgets('scanner at 200% text', (tester) async {
     await bigText(tester);
-    expect(find.text('Scan a card'), findsOneWidget);
+    expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

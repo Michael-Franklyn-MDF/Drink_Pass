@@ -9,6 +9,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('with nothing to act on the scanner shows only the camera', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: _QueueBackend(_MemoryStore(null)),
+        scannerBuilder: (_, _) => const SizedBox.expand(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
+    expect(find.byKey(const ValueKey('scan-frame')), findsOneWidget);
+    expect(find.byKey(const ValueKey('scanner-sheet')), findsNothing);
+    expect(find.text('Drink Pass'), findsNothing);
+    expect(find.text('Bartender'), findsNothing);
+  });
+
   _frameLayoutTest(1);
   _frameLayoutTest(2);
 
@@ -63,7 +80,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // The app is back on the scanner with the toast on top.
-      expect(find.text('Scan a card'), findsOneWidget);
+      expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
       expect(find.text('Drink recorded'), findsOneWidget);
       expect(find.text('Alex Kamau'), findsOneWidget);
       expect(find.text('Staff ID STF-042 · 4 drinks left'), findsOneWidget);
@@ -95,7 +112,7 @@ void main() {
     await tester.tap(find.text('Drink recorded'));
     await tester.pumpAndSettle();
     expect(find.text('Drink recorded'), findsNothing);
-    expect(find.text('Scan a card'), findsOneWidget);
+    expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
   });
 
   testWidgets('on a Dynamic Island iPhone the toast grows from the island', (
@@ -237,7 +254,7 @@ void main() {
     expect(find.text('Confirm drink'), findsNothing);
     await tester.tap(find.text('Scan next'));
     await tester.pumpAndSettle();
-    expect(find.text('Scan a card'), findsOneWidget);
+    expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
   });
 
   testWidgets(
@@ -264,7 +281,7 @@ void main() {
       _readCard(tester);
       await tester.pumpAndSettle();
       expect(backend.lookups, ['first']);
-      expect(find.text('Scan a card'), findsOneWidget);
+      expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
 
       nextQr = 'second';
       _readCard(tester);
@@ -305,7 +322,7 @@ void main() {
 
     await tester.tap(find.text('Scan next'));
     await tester.pumpAndSettle();
-    expect(find.text('Scan a card'), findsOneWidget);
+    expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
     expect(find.text('Not checked yet'), findsNothing);
   });
 
@@ -531,7 +548,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Back to scanner'));
     await tester.pumpAndSettle();
-    expect(find.text('Scan a card'), findsOneWidget);
+    expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
     expect(find.textContaining('not checked yet'), findsNothing);
     expect(find.textContaining('Not checked yet'), findsNothing);
   });
@@ -613,7 +630,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Scan a card'), findsOneWidget);
+      expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
       // In the sheet's amber block and in the status strip.
       expect(find.text('Last drink not confirmed'), findsNWidgets(2));
       // Nothing is waiting yet, so the queue button stays hidden.
@@ -631,12 +648,12 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Scan a card'), findsNothing);
+      expect(find.text('Hold the QR code inside the frame'), findsNothing);
       await tester.tap(find.text('Acknowledge and scan next'));
       await tester.pumpAndSettle();
       expect(store.state.pending, isNull);
       expect(find.text('1 guest not checked yet'), findsOneWidget);
-      expect(find.text('Scan a card'), findsOneWidget);
+      expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
     },
   );
 
@@ -742,9 +759,7 @@ void _frameLayoutTest(double textScale) => testWidgets(
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final store = _MemoryStore((
       scope: sha256
-          .convert(
-            utf8.encode('https://example.invalid/functions/v1/\nkey'),
-          )
+          .convert(utf8.encode('https://example.invalid/functions/v1/\nkey'))
           .toString(),
       qr: 'q',
       requestId: 'r',

@@ -500,6 +500,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   /// Where the scan frame is on screen, so the camera reads codes only
   /// inside it and the torch sits just below it.
   final _frameRect = ValueNotifier<Rect?>(null);
+  final _torchRect = ValueNotifier<Rect?>(null);
   bool _cameraFailed = false;
   String _workingLabel = '';
   String? _lastScanned;
@@ -569,6 +570,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _syncTimer?.cancel();
     _toastTimer?.cancel();
     _frameRect.dispose();
+    _torchRect.dispose();
     super.dispose();
   }
 
@@ -1059,6 +1061,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   // every guest without an extra tap.
   Widget _scannerScreen(BuildContext context) {
     final live = _live;
+    // The sheet shows only when there is something to act on.
+    final showSheet =
+        (live != null && (_pendingConfirmation || _queue.scans.isNotEmpty)) ||
+        widget.backend is DemoBackend;
     // Light status bar icons over the dark camera screen.
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
@@ -1114,11 +1120,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const _Header(color: Colors.white),
-                                const SizedBox(height: 12),
-                                _statusStrip(opensQueue: true),
-                              ],
+                              children: [_statusStrip(opensQueue: true)],
                             ),
                           ),
                         ),
@@ -1146,12 +1148,41 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                                     height: _ScannerLayout.frameSize,
                                   ),
                                 ),
+                                const SizedBox(height: 14),
+                                ConstrainedBox(
+                                  // Wraps rather than widening the column,
+                                  // which would shrink the frame.
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 300,
+                                  ),
+                                  child: const Text(
+                                    'Hold the QR code inside the frame',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w600,
+                                      shadows: [
+                                        Shadow(
+                                          color: Color(0xcc000000),
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                                 const SizedBox(height: _ScannerLayout.torchGap),
                                 // The camera draws the torch button here.
-                                const SizedBox(
-                                  key: ValueKey('torch-slot'),
-                                  height: _ScannerLayout.torchHeight,
-                                  width: 140,
+                                _ReportRect(
+                                  onRect: (rect) {
+                                    if (_torchRect.value != rect)
+                                      _torchRect.value = rect;
+                                  },
+                                  child: const SizedBox(
+                                    key: ValueKey('torch-slot'),
+                                    height: _ScannerLayout.torchHeight,
+                                    width: 140,
+                                  ),
                                 ),
                               ],
                             ),
@@ -1159,73 +1190,62 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
-                    LayoutId(
-                      id: _ScannerSlot.sheet,
-                      // A floating card, inset from the edges, so the camera
-                      // shows around it.
-                      child: SafeArea(
-                        top: false,
-                        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        child: DecoratedBox(
-                          key: const ValueKey('scanner-sheet'),
-                          decoration: BoxDecoration(
-                            color: Palette.raised,
-                            borderRadius: BorderRadius.circular(28),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x40000000),
-                                blurRadius: 24,
-                                offset: Offset(0, 8),
-                              ),
-                            ],
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(28),
-                            // Scrolls when there is more than fits above it.
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  // Anything waiting on the bartender comes
-                                  // first.
-                                  if (live != null && _pendingConfirmation) ...[
-                                    _recoveryAction(live),
-                                    const SizedBox(height: 12),
-                                  ],
-                                  if (live != null &&
-                                      _queue.scans.isNotEmpty) ...[
-                                    _waitingBanner(),
-                                    const SizedBox(height: 16),
-                                  ],
-                                  const Text(
-                                    'Scan a card',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 28,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  const Text(
-                                    'Place the QR code inside the frame.',
-                                  ),
-                                  if (widget.backend is DemoBackend)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 12),
-                                      child: AppButton(
+                    if (showSheet)
+                      LayoutId(
+                        id: _ScannerSlot.sheet,
+                        // A floating card, inset from the edges, so the camera
+                        // shows around it.
+                        child: SafeArea(
+                          top: false,
+                          minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          child: DecoratedBox(
+                            key: const ValueKey('scanner-sheet'),
+                            decoration: BoxDecoration(
+                              color: Palette.raised,
+                              borderRadius: BorderRadius.circular(28),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x40000000),
+                                  blurRadius: 24,
+                                  offset: Offset(0, 8),
+                                ),
+                              ],
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(28),
+                              // Scrolls when there is more than fits above it.
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(20),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    // Anything waiting on the bartender comes
+                                    // first.
+                                    if (live != null &&
+                                        _pendingConfirmation) ...[
+                                      _recoveryAction(live),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    if (live != null &&
+                                        _queue.scans.isNotEmpty) ...[
+                                      _waitingBanner(),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    if (widget.backend is DemoBackend)
+                                      AppButton(
                                         onPressed: () =>
                                             _scan(DemoBackend.staffCard),
                                         child: const Text('Use sample card'),
                                       ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -1442,7 +1462,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   Widget _camera(BuildContext context, ValueChanged<String> onScanned) {
     return _CameraView(
       key: ValueKey(_cameraAttempt),
-      frame: _frameRect,
+      torch: _torchRect,
       builder: (context, controller) => ValueListenableBuilder(
         valueListenable: _frameRect,
         builder: (context, frame, _) => MobileScanner(
@@ -1756,9 +1776,10 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 /// The scanner only follows app pauses and resumes by itself when it owns
 /// the controller, so this widget does that here instead.
 class _CameraView extends StatefulWidget {
-  const _CameraView({super.key, required this.frame, required this.builder});
+  const _CameraView({super.key, required this.torch, required this.builder});
 
-  final ValueListenable<Rect?> frame;
+  /// Where the scanner leaves room for the torch button.
+  final ValueListenable<Rect?> torch;
   final Widget Function(BuildContext, MobileScannerController) builder;
 
   @override
@@ -1801,14 +1822,14 @@ class _CameraViewState extends State<_CameraView> with WidgetsBindingObserver {
       widget.builder(context, _controller),
       // Sits in the slot the scanner leaves just below the frame.
       ValueListenableBuilder<Rect?>(
-        valueListenable: widget.frame,
-        builder: (context, frame, torch) => frame == null
+        valueListenable: widget.torch,
+        builder: (context, slot, torch) => slot == null
             ? const SizedBox.shrink()
             : Positioned(
-                top: frame.bottom + _ScannerLayout.torchGap,
+                top: slot.top,
                 left: 0,
                 right: 0,
-                height: _ScannerLayout.torchHeight,
+                height: slot.height,
                 child: Center(child: torch),
               ),
         child: ValueListenableBuilder(
@@ -1851,7 +1872,8 @@ class _ScannerLayout extends MultiChildLayoutDelegate {
   static const frameSize = 224.0;
   static const torchGap = 12.0;
   static const torchHeight = 48.0;
-  static const _frameSpace = frameSize + torchGap + torchHeight + 24;
+  // The frame, the line under it, the torch and some air.
+  static const _frameSpace = frameSize + 14 + 40 + torchGap + torchHeight + 24;
   static const sheetFloor = 180.0;
 
   @override
@@ -1862,13 +1884,16 @@ class _ScannerLayout extends MultiChildLayoutDelegate {
       width.copyWith(maxHeight: size.height),
     );
     positionChild(_ScannerSlot.top, Offset.zero);
-    final sheet = layoutChild(
-      _ScannerSlot.sheet,
-      width.copyWith(
-        maxHeight: max(sheetFloor, size.height - top.height - _frameSpace),
-      ),
-    );
-    positionChild(_ScannerSlot.sheet, Offset(0, size.height - sheet.height));
+    var sheet = Size.zero;
+    if (hasChild(_ScannerSlot.sheet)) {
+      sheet = layoutChild(
+        _ScannerSlot.sheet,
+        width.copyWith(
+          maxHeight: max(sheetFloor, size.height - top.height - _frameSpace),
+        ),
+      );
+      positionChild(_ScannerSlot.sheet, Offset(0, size.height - sheet.height));
+    }
     layoutChild(
       _ScannerSlot.frame,
       BoxConstraints.tight(
@@ -2150,12 +2175,7 @@ class _Page extends StatelessWidget {
     // actions after the details. Pinned buttons would leave Confirm on screen
     // while the guest it confirms is scrolled out of view.
     final largeText = MediaQuery.textScalerOf(context).scale(10) > 15;
-    final top = [
-      const _Header(),
-      const SizedBox(height: 12),
-      status,
-      const SizedBox(height: 20),
-    ];
+    final top = [status, const SizedBox(height: 20)];
     final bottom = [const SizedBox(height: 12), ...actions];
     final darkPage = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -2195,36 +2215,6 @@ class _Page extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Header extends StatelessWidget {
-  const _Header({this.color});
-
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) => DefaultTextStyle.merge(
-    style: TextStyle(color: color),
-    child: const Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      spacing: 12,
-      children: [
-        Flexible(
-          child: Text(
-            'Drink Pass',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-          ),
-        ),
-        Flexible(
-          child: Text(
-            'Bartender',
-            textAlign: TextAlign.end,
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
 /// Hosts the camera and ignores the card that was just handled for a few
