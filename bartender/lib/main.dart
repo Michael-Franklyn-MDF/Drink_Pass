@@ -75,8 +75,29 @@ class GuestCard {
 
 class CardFailure implements Exception {
   const CardFailure(this.reason, {this.retryable = false});
+
+  /// Fixed text that analytics and the scan queue use as a key.
   final String reason;
   final bool retryable;
+
+  /// What the bartender reads on the result screen.
+  String get said => switch (reason) {
+    'Please wait five minutes between drinks' =>
+      'Last drink was less than 5 minutes ago.',
+    'This pass has expired' => 'This card has expired.',
+    'This pass is no longer valid' => 'This card has been cancelled.',
+    'No drinks left' => 'No drinks left on this card.',
+    'This drink was already confirmed' => 'This drink was already recorded.',
+    'This device is not registered' =>
+      "This phone isn't registered. Contact the technical operator.",
+    'Card not recognized' => "This card isn't recognised.",
+    'Recover the previous confirmation first.' => 'Check the last drink first.',
+    'No connection' || 'Connection interrupted. Try again.' => 'No connection.',
+    'Service unavailable. Try again.' ||
+    'Confirmation outcome is unavailable. Try again.' =>
+      "The service didn't answer.",
+    _ => reason,
+  };
 }
 
 abstract interface class BartenderBackend {
@@ -976,18 +997,29 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   Widget _screen(BuildContext context) {
     if (_working) {
-      return Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 16,
-            children: [
-              const CircularProgressIndicator(color: Palette.ink),
-              Text(
-                _workingLabel,
-                style: const TextStyle(fontSize: 17, color: Palette.muted),
+      // Dark like the scanner it replaces, so the scan loop doesn't flash
+      // white.
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Theme(
+          data: AppTheme.dark,
+          child: Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 16,
+                children: [
+                  const CircularProgressIndicator(),
+                  Text(
+                    _workingLabel,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      color: Palette.mutedOnDark,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       );
@@ -1451,131 +1483,142 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   }
 
   Widget _result(BuildContext context) {
-    final served = _refusal == null ? _served : null;
-    final success = served != null;
+    final refusal = _refusal;
+    final served = refusal == null ? _served : null;
     final live = _live;
     final recover =
-        _refusal != null &&
+        refusal != null &&
         _served == null &&
         _pendingConfirmation &&
         live != null;
-    final retry = !success && _retry != null;
+    final unsure = refusal != null && (refusal.retryable || recover);
     final localizations = MaterialLocalizations.of(context);
-    // Green: serve. Amber: unknown, try again. Red: do not serve.
-    final (foreground, background, icon) = success
-        ? (Palette.success, Palette.successBg, Icons.check)
-        : retry
-        ? (Palette.warning, Palette.warningBg, Icons.wifi_off)
-        : (Palette.danger, Palette.dangerBg, Icons.close);
-    return _Page(
-      status: _statusStrip(),
-      body: [
-        Semantics(
-          liveRegion: true,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(22, 26, 22, 26),
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: DefaultTextStyle.merge(
-              style: const TextStyle(fontSize: 17, height: 1.35),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: foreground,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Icon(icon, color: Colors.white, size: 36),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    success ? 'Drink recorded' : _refusal!.reason,
-                    style: TextStyle(
-                      color: foreground,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 30,
-                      height: 1.15,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  if (served != null) ...[
-                    Text(
-                      served.guest,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
+    // The whole screen is the answer, readable from across the bar.
+    // Green: serve. Amber: not checked yet. Red: don't serve.
+    final (fill, icon) = served != null
+        ? (Palette.success, Icons.check)
+        : unsure
+        ? (Palette.amber, Icons.wifi_off)
+        : (Palette.danger, Icons.close);
+    final headline = served != null
+        ? 'Drink recorded'
+        : recover
+        ? 'Drink not recorded yet'
+        : unsure
+        ? 'Not checked yet'
+        : "Don't serve";
+    final reason = switch (refusal) {
+      null => null,
+      _ when recover =>
+        "The connection dropped. Don't serve until this is checked.",
+      final refusal when unsure =>
+        "${refusal.said} Don't serve until the card is checked.",
+      final refusal => refusal.said,
+    };
+    // The refusal may come at Confirm, when the guest is already known.
+    final guest = switch ((served, _card)) {
+      (final served?, _) => (name: served.guest, id: served.staffId),
+      (null, final card?) => (name: card.name, id: card.staffId),
+      _ => null,
+    };
+    final scanAgain = _showQueue ? 'Back to queue' : 'Scan next';
+    return Theme(
+      data: AppTheme.field(fill),
+      child: Builder(
+        builder: (context) {
+          final text = Theme.of(context).textTheme;
+          return _Page(
+            status: _statusStrip(),
+            body: [
+              Semantics(
+                liveRegion: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 8),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: text.displaySmall!.color,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Icon(icon, color: fill, size: 56),
                       ),
                     ),
-                    if (served.staffId case final id?) Text('Staff ID $id'),
-                    Text(
-                      'Scanned ${_recovering ? '${localizations.formatShortDate(served.time)} · ' : ''}'
-                      '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(served.time))}',
-                      style: const TextStyle(color: Palette.muted),
-                    ),
-                    if (_recovering) ...[
+                    const SizedBox(height: 24),
+                    Text(headline, style: text.displaySmall),
+                    if (reason != null) ...[
                       const SizedBox(height: 12),
                       Text(
-                        'Check whether this drink was already handed over before serving.',
-                        style: TextStyle(
-                          color: foreground,
-                          fontWeight: FontWeight.w600,
+                        reason,
+                        style: text.bodyLarge!.copyWith(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
-                  ] else if (retry)
-                    const Text(
-                      'Check your connection and try again before serving.',
-                    )
-                  else
-                    Text(
-                      'Do not serve a drink.',
-                      style: TextStyle(
-                        color: foreground,
-                        fontWeight: FontWeight.w700,
+                    if (guest != null) ...[
+                      const SizedBox(height: 28),
+                      Text(guest.name, style: text.headlineSmall),
+                      if (guest.id case final id?)
+                        Text('Staff ID $id', style: text.bodyLarge),
+                    ],
+                    if (served != null) ...[
+                      Text(
+                        'Scanned ${_recovering ? '${localizations.formatShortDate(served.time)} · ' : ''}'
+                        '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(served.time))}',
+                        style: text.bodyLarge,
                       ),
-                    ),
-                ],
+                      if (_recovering) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          'Check whether this drink was already handed over before serving.',
+                          style: text.bodyLarge!.copyWith(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ),
-        ),
-      ],
-      actions: [
-        AppButton(
-          tone: AppButtonTone.primary,
-          height: 56,
-          onPressed: recover ? () => _recover(live) : _retry ?? _acknowledge,
-          child: Text(
-            recover
-                ? 'Recover confirmation'
-                : _retry != null
-                ? 'Try again'
-                : success && _recovering
-                ? (_showQueue
-                      ? 'Acknowledge and return to queue'
-                      : 'Acknowledge and scan next')
-                : _showQueue
-                ? 'Back to queue'
-                : 'Scan next',
-          ),
-        ),
-        if (recover) ...[
-          const SizedBox(height: 10),
-          AppButton(
-            onPressed: () {
-              _showQueue = false;
-              _next();
-            },
-            child: const Text('Scan another card'),
-          ),
-        ],
-      ],
+            ],
+            actions: [
+              AppButton(
+                tone: AppButtonTone.inverse,
+                height: 56,
+                onPressed: recover
+                    ? () => _recover(live)
+                    : _retry ?? _acknowledge,
+                child: Text(
+                  recover
+                      ? 'Check last drink'
+                      : _retry != null
+                      ? 'Try again'
+                      : served != null && _recovering
+                      ? (_showQueue
+                            ? 'Acknowledge and return to queue'
+                            : 'Acknowledge and scan next')
+                      : scanAgain,
+                ),
+              ),
+              // Not checked yet always has a way out.
+              if (unsure) ...[
+                const SizedBox(height: 10),
+                AppButton(
+                  onPressed: () {
+                    if (recover) _showQueue = false;
+                    _next();
+                  },
+                  child: Text(recover ? 'Scan next' : scanAgain),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -1911,35 +1954,39 @@ class _Page extends StatelessWidget {
       const SizedBox(height: 20),
     ];
     final bottom = [const SizedBox(height: 12), ...actions];
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!largeText) ...top,
-              Expanded(
-                child: ListView(
-                  children: [
-                    if (largeText) ...top,
-                    if (heading case final heading?) ...[
-                      Text(
-                        heading,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 34,
+    final darkPage = Theme.of(context).brightness == Brightness.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: darkPage ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!largeText) ...top,
+                Expanded(
+                  child: ListView(
+                    children: [
+                      if (largeText) ...top,
+                      if (heading case final heading?) ...[
+                        Text(
+                          heading,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 34,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
+                        const SizedBox(height: 12),
+                      ],
+                      ...body,
+                      if (largeText) ...bottom,
                     ],
-                    ...body,
-                    if (largeText) ...bottom,
-                  ],
+                  ),
                 ),
-              ),
-              if (!largeText) ...bottom,
-            ],
+                if (!largeText) ...bottom,
+              ],
+            ),
           ),
         ),
       ),

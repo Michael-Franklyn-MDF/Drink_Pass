@@ -57,7 +57,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(confirm);
     await tester.pumpAndSettle();
-    expect(find.text('Do not serve a drink.'), findsOneWidget);
+    expect(find.text("Don't serve"), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

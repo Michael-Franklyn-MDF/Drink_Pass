@@ -31,6 +31,9 @@ abstract final class Palette {
 
   static const success = Color(0xff075637);
   static const danger = Color(0xff8b1d24);
+  // Not checked yet: offline saves, a drink not yet recorded. Black text on
+  // it, 11:1.
+  static const amber = Color(0xfff5b83d);
   static const warning = Color(0xff7a4100);
   // Tints still used by the result and Verify layouts.
   static const successBg = Color(0xffddf4e7);
@@ -58,6 +61,27 @@ abstract final class AppTheme {
   // Getters, so each theme picks up the current platform.
   static ThemeData get light => _build(Brightness.light);
   static ThemeData get dark => _build(Brightness.dark);
+
+  /// A full-colour result screen, where the fill is the answer. Text and the
+  /// main button take black or white, whichever reads on it.
+  static ThemeData field(Color fill) {
+    final dark = ThemeData.estimateBrightnessForColor(fill) == Brightness.dark;
+    final base = _build(dark ? Brightness.dark : Brightness.light);
+    final ink = dark ? Palette.white : Palette.black;
+    return base.copyWith(
+      scaffoldBackgroundColor: fill,
+      colorScheme: base.colorScheme.copyWith(
+        surface: fill,
+        onSurface: ink,
+        onSurfaceVariant: ink,
+        // A darker shade of the fill for second buttons.
+        secondary: Colors.black.withValues(alpha: dark ? 0.25 : 0.1),
+        onSecondary: ink,
+      ),
+      textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
+      progressIndicatorTheme: base.progressIndicatorTheme.copyWith(color: ink),
+    );
+  }
 
   static ThemeData _build(Brightness brightness) {
     final dark = brightness == Brightness.dark;

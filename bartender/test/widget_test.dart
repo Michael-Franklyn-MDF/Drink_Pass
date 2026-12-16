@@ -144,11 +144,22 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
       await tester.pumpAndSettle();
     }
+    // The decision is the headline; the guest refused at Confirm is named.
+    expect(find.text("Don't serve"), findsOneWidget);
     expect(
-      find.text('Please wait five minutes between drinks'),
+      find.text('Last drink was less than 5 minutes ago.'),
       findsOneWidget,
     );
-    expect(find.text('Do not serve a drink.'), findsOneWidget);
+    // The first drink's toast may still show the name too.
+    final page = find.byType(ListView);
+    expect(
+      find.descendant(of: page, matching: find.text('Alex Kamau')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: page, matching: find.text('Staff ID STF-042')),
+      findsOneWidget,
+    );
     // Press taps, then Apple's error pattern for "do not serve".
     expect(haptics.skip(3), [
       'HapticFeedbackType.lightImpact',
@@ -252,18 +263,33 @@ void main() {
     await tester.tap(find.text('Use sample card'));
     await tester.pumpAndSettle();
 
-    expect(find.text('No connection'), findsOneWidget);
+    expect(find.text('Not checked yet'), findsOneWidget);
     expect(find.text('Drink recorded'), findsNothing);
-    expect(find.text('Do not serve a drink.'), findsNothing);
+    expect(find.text("Don't serve"), findsNothing);
     expect(
-      find.text('Check your connection and try again before serving.'),
+      find.text("No connection. Don't serve until the card is checked."),
       findsOneWidget,
     );
+    // There is always a way out, not only Try again.
+    expect(find.text('Scan next'), findsOneWidget);
 
     backend.online = true;
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(FilledButton, 'Confirm drink'), findsOneWidget);
+  });
+
+  testWidgets('a guest who is not checked yet can be skipped', (tester) async {
+    final backend = DemoBackend()..online = false;
+    await tester.pumpWidget(DrinkPassApp(backend: backend));
+    await tester.tap(find.text('Use sample card'));
+    await tester.pumpAndSettle();
+    expect(find.text('Not checked yet'), findsOneWidget);
+
+    await tester.tap(find.text('Scan next'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan a card'), findsOneWidget);
+    expect(find.text('Not checked yet'), findsNothing);
   });
 
   testWidgets('a manager card shows its type without an allowance', (
@@ -301,8 +327,8 @@ void main() {
     await tester.tap(find.text('Read unknown card'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Card not recognized'), findsOneWidget);
-    expect(find.text('Do not serve a drink.'), findsOneWidget);
+    expect(find.text("Don't serve"), findsOneWidget);
+    expect(find.text("This card isn't recognised."), findsOneWidget);
     expect(find.text('Scan next'), findsOneWidget);
     expect(find.text('Drink recorded'), findsNothing);
   });

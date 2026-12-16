@@ -13,7 +13,8 @@ enum AppButtonTone {
   /// A quiet grey fill for other actions. Follows the screen's theme.
   secondary,
 
-  /// White, for the main action on a full-colour result screen.
+  /// The page's text colour as a fill, for the main action on a full-colour
+  /// result screen: white on red and green, black on amber.
   inverse,
 
   /// Frosted glass, only for controls floating over the camera.
@@ -59,7 +60,10 @@ class AppButton extends StatelessWidget {
         theme.colorScheme.secondary,
         theme.colorScheme.onSecondary,
       ),
-      AppButtonTone.inverse => (Palette.white, Palette.black),
+      AppButtonTone.inverse => (
+        theme.colorScheme.onSurface,
+        theme.colorScheme.surface,
+      ),
       AppButtonTone.glass => (Colors.transparent, Palette.white),
     };
     final main = tone == AppButtonTone.primary || tone == AppButtonTone.inverse;
