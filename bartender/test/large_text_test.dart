@@ -33,12 +33,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Verify guest'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    expect(
-      find.widgetWithText(FilledButton, 'Confirm drink').hitTestable(),
-      findsOneWidget,
-    );
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+    // Confirm comes after the guest's details, so it can't be pressed while
+    // the guest is out of view.
+    final confirm = find.widgetWithText(FilledButton, 'Confirm drink');
+    await tester.scrollUntilVisible(confirm, 200);
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    final name = find.text('Alex Kamau', skipOffstage: false);
+    expect(tester.getRect(name).bottom, lessThan(tester.getRect(confirm).top));
+
+    await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(find.text('Drink recorded'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -47,7 +52,10 @@ void main() {
 
     await tester.tap(find.text('Use sample card'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+    await tester.scrollUntilVisible(confirm, 200);
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(find.text('Do not serve a drink.'), findsOneWidget);
     expect(tester.takeException(), isNull);

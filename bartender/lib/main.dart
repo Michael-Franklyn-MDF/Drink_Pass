@@ -1377,11 +1377,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                                 ),
                                 child: const SizedBox.square(dimension: 10),
                               ),
-                              Text(
-                                card.type,
-                                style: TextStyle(
-                                  color: accentInk,
-                                  fontWeight: FontWeight.w700,
+                              Flexible(
+                                child: Text(
+                                  card.type,
+                                  style: TextStyle(
+                                    color: accentInk,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ],
@@ -1900,8 +1902,9 @@ class _Page extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // At very large text sizes the header and status scroll with the page,
-    // so the action buttons always stay on screen.
+    // At very large text sizes everything scrolls as one page, with the
+    // actions after the details. Pinned buttons would leave Confirm on screen
+    // while the guest it confirms is scrolled out of view.
     final largeText = MediaQuery.textScalerOf(context).scale(10) > 15;
     final top = [
       const _Header(),
@@ -1909,6 +1912,7 @@ class _Page extends StatelessWidget {
       status,
       const SizedBox(height: 20),
     ];
+    final bottom = [const SizedBox(height: 12), ...actions];
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -1932,11 +1936,11 @@ class _Page extends StatelessWidget {
                       const SizedBox(height: 12),
                     ],
                     ...body,
+                    if (largeText) ...bottom,
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
-              ...actions,
+              if (!largeText) ...bottom,
             ],
           ),
         ),
