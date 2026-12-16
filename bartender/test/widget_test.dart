@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -9,6 +10,74 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('a slow lookup keeps the camera and can be cancelled', (
+    tester,
+  ) async {
+    final backend = _SlowBackend();
+    late ValueChanged<String> scan;
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: backend,
+        scannerBuilder: (_, scanned) {
+          scan = scanned;
+          return const SizedBox.expand();
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    scan('first');
+    await tester.pump();
+
+    // The progress shows over the camera instead of replacing it.
+    expect(find.text('Checking card…'), findsOneWidget);
+    expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
+    expect(find.text('Cancel').hitTestable(), findsNothing);
+
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Cancel').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(find.text('Checking card…'), findsNothing);
+
+    // The late answer is dropped.
+    backend.lookupDone.complete(_guest);
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm drink'), findsNothing);
+    expect(find.text('Hold the QR code inside the frame'), findsOneWidget);
+  });
+
+  testWidgets('recording a drink says not to serve yet and has no cancel', (
+    tester,
+  ) async {
+    final backend = _SlowBackend()..lookupDone.complete(_guest);
+    await tester.pumpWidget(
+      DrinkPassApp(
+        backend: backend,
+        scannerBuilder: (_, scanned) => TextButton(
+          onPressed: () => scanned('first'),
+          child: const Text('Read card'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    _readCard(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
+    await tester.pump(const Duration(seconds: 5));
+
+    expect(find.text("Recording drink — don't serve yet"), findsOneWidget);
+    expect(find.text('Cancel'), findsNothing);
+    backend.redeemDone.complete((
+      guest: 'Alex Kamau',
+      staffId: 'STF-042',
+      time: DateTime.now(),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Drink recorded'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('with nothing to act on the scanner shows only the camera', (
     tester,
   ) async {
@@ -837,6 +906,26 @@ void _frameLayoutTest(double textScale) => testWidgets(
     expect(tester.takeException(), isNull);
   },
 );
+
+const _guest = GuestCard(
+  'Alex Kamau',
+  'STF-042',
+  'Operations',
+  'Blue · Staff',
+  5,
+);
+
+/// Answers only when the test says so.
+class _SlowBackend implements BartenderBackend {
+  final lookupDone = Completer<GuestCard>();
+  final redeemDone = Completer<ServedDrink>();
+
+  @override
+  Future<GuestCard> lookup(String qr) => lookupDone.future;
+
+  @override
+  Future<ServedDrink> redeem(String qr) => redeemDone.future;
+}
 
 class _QueueBackend extends LiveBackend {
   _QueueBackend(ConfirmationStore store, {this.drinksLeft = 5})

@@ -49,6 +49,7 @@ project. Events are queued on the phone and sent when it has a connection.
 | Event | When | Properties |
 | --- | --- | --- |
 | `card_checked` | A scanned card was looked up | `result` (ok, refused, offline), `reason`, `duration_ms`, `guest_type`, `drinks_left` |
+| `card_check_cancelled` | The bartender cancelled a slow lookup | none |
 | `scan_saved_for_sync` | A scan went into the offline queue | `reason` (offline, confirmation_pending, already_queued), `queue_size` |
 | `queue_synced` | A queue sync finished | `result` (ok, failed), `reason`, `scans`, `duration_ms` |
 | `queued_scan_dismissed` | A queued scan was dismissed | `queue_size` |

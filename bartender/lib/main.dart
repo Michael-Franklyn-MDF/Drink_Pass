@@ -496,6 +496,16 @@ class _Bartender extends StatefulWidget {
 
 class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   bool _working = false;
+
+  /// Counts runs, so a cancelled one can't change the screen when it ends.
+  int _runId = 0;
+
+  /// A card lookup is running. The camera stays on screen with the progress
+  /// over it, and the lookup can be cancelled after [cancelAfter].
+  bool _lookingUp = false;
+  bool _canCancel = false;
+  Timer? _cancelTimer;
+  static const cancelAfter = Duration(seconds: 3);
   int _cameraAttempt = 0;
 
   /// Where the scan frame is on screen, so the camera reads codes only
@@ -570,6 +580,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
     _toastTimer?.cancel();
+    _cancelTimer?.cancel();
     _frameRect.dispose();
     _torchRect.dispose();
     super.dispose();
@@ -684,27 +695,60 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   Future<void> _run(
     Future<void> Function() action, {
     String label = 'Please wait…',
+    bool lookup = false,
   }) async {
     if (_working) return;
+    final run = ++_runId;
     setState(() {
       _working = true;
       _workingLabel = label;
+      _lookingUp = lookup;
+      _canCancel = false;
       _refusal = null;
       _retry = null;
     });
+    _cancelTimer?.cancel();
+    if (lookup) {
+      _cancelTimer = Timer(cancelAfter, () {
+        if (mounted && run == _runId) setState(() => _canCancel = true);
+      });
+    }
     try {
       await action();
     } on CardFailure catch (failure) {
-      if (!mounted) return;
+      if (!mounted || run != _runId) return;
       // Apple's error haptic for "do not serve".
       if (!failure.retryable) HapticFeedback.errorNotification();
       setState(() {
         _refusal = failure;
-        _retry = failure.retryable ? () => _run(action, label: label) : null;
+        _retry = failure.retryable
+            ? () => _run(action, label: label, lookup: lookup)
+            : null;
       });
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (run == _runId) {
+        _cancelTimer?.cancel();
+        if (mounted) {
+          setState(() {
+            _working = false;
+            _lookingUp = false;
+          });
+        }
+      }
     }
+  }
+
+  /// Drops a slow lookup. Whatever it returns later is ignored, and the
+  /// camera is ready for the next card.
+  void _cancelLookup() {
+    if (!_lookingUp) return;
+    _track('card_check_cancelled', {});
+    _cancelTimer?.cancel();
+    setState(() {
+      _runId++;
+      _working = false;
+      _lookingUp = false;
+    });
   }
 
   Future<void> _scan(String qr) async {
@@ -730,7 +774,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       return;
     }
     _lastScanned = qr;
-    return _run(() async {
+    return _run(lookup: true, () async {
+      final run = _runId;
       final live = _live;
       if (live != null &&
           (_offline ||
@@ -752,6 +797,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       var noDrinksLeft = false;
       try {
         final found = await widget.backend.lookup(qr);
+        // Cancelled while waiting: drop the answer.
+        if (run != _runId) return;
         _track('card_checked', {
           'result': 'ok',
           'duration_ms': timer.elapsedMilliseconds,
@@ -770,6 +817,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         // left is a refusal like any other.
         if (found.drinksLeft == 0) noDrinksLeft = true;
       } on CardFailure catch (failure) {
+        if (run != _runId) return;
         _track('card_checked', {
           'result': failure.retryable ? 'offline' : 'refused',
           'reason': failure.reason,
@@ -842,7 +890,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     } finally {
       if (live != null) await _refreshQueueAndConfirmation(live);
     }
-  }, label: 'Recording drink…');
+  }, label: "Recording drink — don't serve yet");
 
   Future<void> _refreshQueueAndConfirmation(LiveBackend live) async {
     final session = await live.readSession();
@@ -1024,6 +1072,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   }
 
   Widget _screen(BuildContext context) {
+    if (_working && _lookingUp) return _scannerScreen(context);
     if (_working) {
       // Dark like the scanner it replaces, so the scan loop doesn't flash
       // white.
@@ -1038,9 +1087,13 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                 spacing: 16,
                 children: [
                   const CircularProgressIndicator(),
-                  Text(
-                    _workingLabel,
-                    style: AppType.body.copyWith(color: Palette.mutedOnDark),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _workingLabel,
+                      textAlign: TextAlign.center,
+                      style: AppType.label.copyWith(color: Palette.white),
+                    ),
                   ),
                 ],
               ),
@@ -1245,6 +1298,51 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                   ],
                 ),
               ),
+              // A lookup shows over the camera instead of replacing it, so
+              // the camera doesn't restart for every card.
+              if (_lookingUp)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: const Color(0xb3000000),
+                    child: SafeArea(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 16,
+                            children: [
+                              const CircularProgressIndicator(),
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _workingLabel,
+                                  textAlign: TextAlign.center,
+                                  style: AppType.label.copyWith(
+                                    color: Palette.white,
+                                  ),
+                                ),
+                              ),
+                              // A slow network can take 30 s or more, so
+                              // the bartender can give up and scan again.
+                              Visibility(
+                                visible: _canCancel,
+                                maintainSize: true,
+                                maintainAnimation: true,
+                                maintainState: true,
+                                child: AppButton(
+                                  expand: false,
+                                  onPressed: _cancelLookup,
+                                  child: const Text('Cancel'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
