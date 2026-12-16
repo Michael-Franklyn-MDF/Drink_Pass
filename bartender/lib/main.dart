@@ -94,7 +94,8 @@ class CardFailure implements Exception {
     'This device is not registered' =>
       "This phone isn't registered. Contact the technical operator.",
     'Card not recognized' => "This card isn't recognised.",
-    'Recover the previous confirmation first.' => 'Check the last drink first.',
+    'Recover the previous confirmation first.' =>
+      'Last drink not confirmed. Check it before serving anyone else.',
     'No connection' || 'Connection interrupted. Try again.' => 'No connection.',
     'Service unavailable. Try again.' ||
     'Confirmation outcome is unavailable. Try again.' =>
@@ -538,7 +539,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
   static const syncEvery = Duration(seconds: 30);
   ({String guest, DateTime time})? _lastDrink;
 
-  // Time the bartender spends on the Verify guest screen.
+  // Time the bartender spends on the Verify screen.
   final _verifyTimer = Stopwatch();
 
   void _track(String event, [Map<String, Object> properties = const {}]) =>
@@ -1263,7 +1264,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     if (live == null) {
       status = (label: 'Demo · drinks are simulated', dot: Palette.subtle);
     } else {
-      final suffix = waiting == 0 ? '' : ' · $waiting waiting';
+      final suffix = waiting == 0 ? '' : ' · $waiting not checked';
       status = _pendingConfirmation
           ? (label: 'Last drink not confirmed$suffix', dot: Palette.amber)
           : _syncing
@@ -1272,7 +1273,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
           ? (label: 'Offline$suffix', dot: Palette.offline)
           : live.reachable.value == true
           ? (label: 'Online$suffix', dot: Palette.online)
-          : (label: 'Ready$suffix', dot: Palette.subtle);
+          : (label: 'Connection not checked yet$suffix', dot: Palette.subtle);
     }
     final localizations = MaterialLocalizations.of(context);
     return _StatusStrip(
@@ -1390,7 +1391,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     final lastSync = _queue.lastSync;
     return _Page(
       status: _statusStrip(),
-      heading: 'Scan queue (${_queue.scans.length})',
+      heading: 'Waiting guests (${_queue.scans.length})',
       body: [
         Text(
           lastSync == null
@@ -1416,7 +1417,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                           : '${card.name} · Ready to verify',
                     )
                   else
-                    Text(_queueResults[scan]?.refusal ?? 'Waiting for sync'),
+                    Text(_queueResults[scan]?.refusal ?? 'Not checked yet'),
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
@@ -1435,7 +1436,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                         height: 44,
                         expand: false,
                         onPressed: () => _dismiss(live, scan),
-                        child: const Text('Dismiss'),
+                        child: const Text('Remove'),
                       ),
                     ],
                   ),
@@ -1448,7 +1449,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         AppButton(
           tone: AppButtonTone.primary,
           onPressed: _syncing || _queue.scans.isEmpty ? null : _syncQueue,
-          child: const Text('Sync now'),
+          child: const Text('Check now'),
         ),
         const SizedBox(height: 10),
         AppButton(
@@ -1669,7 +1670,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
       (null, final card?) => (name: card.name, id: card.staffId),
       _ => null,
     };
-    final scanAgain = _showQueue ? 'Back to queue' : 'Scan next';
+    final scanAgain = _showQueue ? 'Back to list' : 'Scan next';
     return Theme(
       data: AppTheme.field(fill),
       child: Builder(
@@ -1747,8 +1748,8 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
                       ? 'Try again'
                       : served != null && _recovering
                       ? (_showQueue
-                            ? 'Acknowledge and return to queue'
-                            : 'Acknowledge and scan next')
+                            ? 'Done — back to list'
+                            : 'Done — scan next')
                       : scanAgain,
                 ),
               ),
