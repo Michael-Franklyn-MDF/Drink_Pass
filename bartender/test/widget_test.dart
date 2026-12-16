@@ -34,14 +34,27 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Alex Kamau'), findsOneWidget);
-      expect(find.text('5 drinks left'), findsOneWidget);
+      expect(find.text('5'), findsOneWidget);
+      expect(find.text('drinks left'), findsOneWidget);
       expect(find.text('Drink recorded'), findsNothing);
 
-      expect(find.text('Verify guest'), findsOneWidget);
-      expect(find.text('Staff ID'), findsOneWidget);
-      expect(find.text('STF-042'), findsOneWidget);
-      expect(find.text('Department'), findsOneWidget);
+      expect(
+        find.text('Match the name and card colour to the card in hand.'),
+        findsOneWidget,
+      );
+      expect(find.text('STAFF · BLUE CARD'), findsOneWidget);
+      expect(find.text('Staff ID STF-042'), findsOneWidget);
       expect(find.text('Operations'), findsOneWidget);
+      // The name is the largest text on the screen.
+      final nameSize = tester.getSize(find.text('Alex Kamau')).height;
+      for (final text in tester.widgetList<Text>(find.byType(Text))) {
+        if (text.data == 'Alex Kamau') continue;
+        expect(
+          tester.getSize(find.byWidget(text)).height,
+          lessThanOrEqualTo(nameSize),
+          reason: text.data,
+        );
+      }
       expect(find.byType(ChoiceChip), findsNothing);
       await tester.tap(find.widgetWithText(FilledButton, 'Confirm drink'));
       await tester.pumpAndSettle();
@@ -195,14 +208,14 @@ void main() {
     final confirm = find.widgetWithText(FilledButton, 'Confirm drink');
     expect(confirm.hitTestable(), findsOneWidget);
     expect(tester.getSize(confirm).height, greaterThanOrEqualTo(56));
-    final allowance = find.text('1 drink left');
+    final allowance = find.text('drink left');
     await tester.scrollUntilVisible(allowance, 120);
     expect(allowance, findsOneWidget);
     expect(confirm.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a card with no drinks left cannot be confirmed', (tester) async {
+  testWidgets('a card with no drinks left gets the red screen', (tester) async {
     await tester.pumpWidget(
       DrinkPassApp(
         backend: _StaffCardBackend(drinksLeft: 0),
@@ -215,10 +228,11 @@ void main() {
     _readCard(tester);
     await tester.pumpAndSettle();
 
-    expect(find.text('No drinks left'), findsOneWidget);
-    final confirm = find.widgetWithText(FilledButton, 'Confirm drink');
-    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
-    await tester.tap(find.text('Scan another card'));
+    expect(find.text("Don't serve"), findsOneWidget);
+    expect(find.text('No drinks left on this card.'), findsOneWidget);
+    expect(find.text('Alex Kamau'), findsOneWidget);
+    expect(find.text('Confirm drink'), findsNothing);
+    await tester.tap(find.text('Scan next'));
     await tester.pumpAndSettle();
     expect(find.text('Scan a card'), findsOneWidget);
   });
@@ -240,7 +254,7 @@ void main() {
       expect(find.text('Read card'), findsOneWidget);
       _readCard(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Scan another card'));
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
       expect(find.text('Read card'), findsOneWidget);
@@ -253,7 +267,7 @@ void main() {
       _readCard(tester);
       await tester.pumpAndSettle();
       expect(backend.lookups, ['first', 'second']);
-      expect(find.text('Verify guest'), findsOneWidget);
+      expect(find.text('Confirm drink'), findsOneWidget);
     },
   );
 
@@ -307,9 +321,9 @@ void main() {
     await tester.tap(find.text('Read manager card'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Gold · Manager'), findsOneWidget);
+    expect(find.text('MANAGER · GOLD CARD'), findsOneWidget);
     expect(find.textContaining('drinks left'), findsNothing);
-    expect(find.text('No drink limit'), findsOneWidget);
+    expect(find.text('No limit'), findsOneWidget);
   });
 
   testWidgets('an invalid card produces a refusal with no serve action', (

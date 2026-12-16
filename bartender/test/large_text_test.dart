@@ -31,7 +31,7 @@ void main() {
     await bigText(tester);
     await tester.tap(find.text('Use sample card'));
     await tester.pumpAndSettle();
-    expect(find.text('Verify guest'), findsOneWidget);
+    expect(find.text('STAFF · BLUE CARD'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Confirm comes after the guest's details, so it can't be pressed while

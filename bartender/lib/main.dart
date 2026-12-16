@@ -738,6 +738,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         return;
       }
       final timer = Stopwatch()..start();
+      var noDrinksLeft = false;
       try {
         final found = await widget.backend.lookup(qr);
         _track('card_checked', {
@@ -754,6 +755,9 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
               ..reset()
               ..start();
           });
+        // No Verify screen with a dead Confirm button: a card with no drinks
+        // left is a refusal like any other.
+        if (found.drinksLeft == 0) noDrinksLeft = true;
       } on CardFailure catch (failure) {
         _track('card_checked', {
           'result': failure.retryable ? 'offline' : 'refused',
@@ -764,6 +768,7 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
         if (mounted) setState(() => _offline = true);
         await _saveScan(live, qr, time, reason: 'offline');
       }
+      if (noDrinksLeft) throw const CardFailure('No drinks left');
     }, label: 'Checking card…');
   }
 
@@ -915,13 +920,17 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
     _recovering = false;
   });
 
-  void _showGuest(QueuedScan scan, GuestCard card) => setState(() {
-    _qr = scan.qr;
-    _card = card;
-    _verifyTimer
-      ..reset()
-      ..start();
-  });
+  void _showGuest(QueuedScan scan, GuestCard card) {
+    if (card.drinksLeft == 0) HapticFeedback.errorNotification();
+    setState(() {
+      _qr = scan.qr;
+      _card = card;
+      if (card.drinksLeft == 0) _refusal = const CardFailure('No drinks left');
+      _verifyTimer
+        ..reset()
+        ..start();
+    });
+  }
 
   Future<void> _dismiss(LiveBackend live, QueuedScan scan) => _run(() async {
     final queue = await live.dismissScan(scan);
@@ -1425,131 +1434,116 @@ class _BartenderState extends State<_Bartender> with WidgetsBindingObserver {
 
   Widget _confirmScreen(GuestCard card) {
     final drinksLeft = card.drinksLeft;
-    final exhausted = drinksLeft == 0;
-    final accent = card.isManager ? Palette.manager : Palette.staff;
-    final accentBg = card.isManager ? Palette.managerBg : Palette.staffBg;
-    final accentInk = card.isManager ? Palette.managerInk : Palette.staffInk;
+    // The band is the colour of the printed card, so the bartender can match
+    // it at arm's length. Text colours follow the colour rules.
+    final (band, bandInk, bandLabel) = card.isManager
+        ? (Palette.manager, Palette.black, 'MANAGER · GOLD CARD')
+        : (Palette.staff, Palette.white, 'STAFF · BLUE CARD');
 
-    return _Page(
-      status: _statusStrip(),
-      heading: 'Verify guest',
-      body: [
-        const Text(
-          'Check these details before serving.',
-          style: TextStyle(fontSize: 16, color: Palette.muted),
-        ),
-        const SizedBox(height: 20),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: Palette.white,
-            border: Border.all(color: Palette.border),
-            borderRadius: BorderRadius.circular(20),
+    return Theme(
+      data: AppTheme.dark,
+      child: _Page(
+        status: _statusStrip(),
+        body: [
+          const Text(
+            'Match the name and card colour to the card in hand.',
+            style: TextStyle(fontSize: 15, color: Palette.mutedOnDark),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(19),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // The band matches the colour of the printed card.
-                ColoredBox(color: accent, child: const SizedBox(height: 10)),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: accentBg,
-                          borderRadius: BorderRadius.circular(30),
-                        ),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: ColoredBox(
+              color: Palette.raised,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    label: card.type,
+                    excludeSemantics: true,
+                    child: ColoredBox(
+                      color: band,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 56),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                            horizontal: 18,
+                            vertical: 12,
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: 8,
-                            children: [
-                              DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: accent,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const SizedBox.square(dimension: 10),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              bandLabel,
+                              style: TextStyle(
+                                color: bandInk,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.8,
                               ),
-                              Flexible(
-                                child: Text(
-                                  card.type,
-                                  style: TextStyle(
-                                    color: accentInk,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(height: 14),
-                      Text(
-                        card.name,
-                        style: const TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w700,
-                          height: 1.15,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          card.name,
+                          style: const TextStyle(
+                            color: Palette.white,
+                            fontSize: 36,
+                            fontWeight: FontWeight.w700,
+                            height: 1.1,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 28,
-                        runSpacing: 12,
-                        children: [
-                          if (card.staffId case final id?)
-                            _GuestDetail(label: 'Staff ID', value: id),
-                          _GuestDetail(
-                            label: 'Department',
-                            value: card.department,
+                        if (card.staffId case final id?) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Staff ID $id',
+                            style: const TextStyle(
+                              color: Palette.white,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ],
-                      ),
-                    ],
+                        const SizedBox(height: 6),
+                        Text(
+                          card.department,
+                          style: const TextStyle(
+                            color: Palette.mutedOnDark,
+                            fontSize: 16,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        const Divider(height: 1, color: Palette.raisedFill),
+                        const SizedBox(height: 14),
+                        _DrinksLeft(drinksLeft),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        _Banner(
-          icon: drinksLeft == null
-              ? Icons.all_inclusive
-              : exhausted
-              ? Icons.block
-              : Icons.local_bar,
-          text: switch (drinksLeft) {
-            null => 'No drink limit',
-            0 => 'No drinks left',
-            1 => '1 drink left',
-            _ => '$drinksLeft drinks left',
-          },
-          foreground: exhausted ? Palette.danger : accentInk,
-          background: exhausted ? Palette.dangerBg : accentBg,
-        ),
-      ],
-      actions: [
-        AppButton(
-          tone: AppButtonTone.primary,
-          height: 56,
-          onPressed: exhausted || _pendingConfirmation ? null : _confirm,
-          child: const Text('Confirm drink'),
-        ),
-        const SizedBox(height: 10),
-        AppButton(
-          onPressed: _next,
-          child: Text(_showQueue ? 'Back to queue' : 'Scan another card'),
-        ),
-      ],
+        ],
+        actions: [
+          AppButton(
+            tone: AppButtonTone.primary,
+            height: 56,
+            onPressed: _pendingConfirmation ? null : _confirm,
+            child: const Text('Confirm drink'),
+          ),
+          const SizedBox(height: 10),
+          AppButton(
+            onPressed: _next,
+            child: Text(_showQueue ? 'Back to list' : 'Cancel'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1966,62 +1960,32 @@ class _Toast extends StatelessWidget {
   }
 }
 
-class _Banner extends StatelessWidget {
-  const _Banner({
-    required this.icon,
-    required this.text,
-    required this.foreground,
-    required this.background,
-  });
+class _DrinksLeft extends StatelessWidget {
+  const _DrinksLeft(this.left);
 
-  final IconData icon;
-  final String text;
-  final Color foreground;
-  final Color background;
+  final int? left;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-    decoration: BoxDecoration(
-      color: background,
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Row(
-      spacing: 10,
-      children: [
-        Icon(icon, color: foreground, size: 22),
-        Expanded(
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.baseline,
+    textBaseline: TextBaseline.alphabetic,
+    spacing: 8,
+    children: [
+      Text(
+        left == null ? 'No limit' : '$left',
+        style: const TextStyle(
+          color: Palette.white,
+          fontSize: 28,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      if (left != null)
+        Flexible(
           child: Text(
-            text,
-            style: TextStyle(
-              color: foreground,
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-            ),
+            left == 1 ? 'drink left' : 'drinks left',
+            style: const TextStyle(color: Palette.mutedOnDark, fontSize: 17),
           ),
         ),
-      ],
-    ),
-  );
-}
-
-class _GuestDetail extends StatelessWidget {
-  const _GuestDetail({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: const TextStyle(color: Palette.muted, fontSize: 13)),
-      const SizedBox(height: 3),
-      Text(
-        value,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ),
     ],
   );
 }
