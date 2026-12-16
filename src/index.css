@@ -1012,6 +1012,8 @@ body:has(.dialog[open]) {
 .guest-card-preview img {
   max-width: 100%;
   height: auto;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 8%), 0 6px 18px rgb(0 0 0 / 10%);
 }
 
 .guest-card-actions {

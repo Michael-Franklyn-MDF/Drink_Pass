@@ -308,7 +308,7 @@ export default function Admin() {
                   <>
                     {canManageCards && (
                       <button className="button button-secondary" disabled={!data.guests.length}
-                        onClick={() => setPanel({ type: "bulk-cards" })}>Download all QR codes</button>
+                        onClick={() => setPanel({ type: "bulk-cards" })}>Download all cards</button>
                     )}
                     <button className="button button-secondary" onClick={() => setPanel({ type: "import" })}>Import</button>
                     <button className="button button-primary" onClick={() => setPanel({ type: "add-guest" })}>Add guest</button>
@@ -453,7 +453,7 @@ export default function Admin() {
       )}
       {panel?.type === "event" && <EventDialog close={() => setPanel(null)} />}
       {panel?.type === "guest-card" && canManageCards && (
-        <GuestCardDialog event={data.event.id} guest={panel.guest} close={() => setPanel(null)} />
+        <GuestCardDialog event={data.event} guest={panel.guest} close={() => setPanel(null)} />
       )}
       {panel?.type === "bulk-cards" && canManageCards && (
         <BulkCardDialog event={data.event} guestCount={data.guests.length} close={() => setPanel(null)} />

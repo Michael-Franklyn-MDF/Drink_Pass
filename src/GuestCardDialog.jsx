@@ -1,12 +1,18 @@
 import { useEffect, useState } from "react";
+import { formatEventDate } from "./AdminEventSetup.jsx";
 import { manageGuestCard } from "./lib/liveEventStore.js";
 import { Dialog } from "./ui.jsx";
 
+// Fetches the guest's signed QR and draws it into a printable card (design 2).
 async function requestCard(event, guest, action, expectedCard) {
-  const card = await manageGuestCard(event, guest, action, expectedCard);
+  const card = await manageGuestCard(event.id, guest.id, action, expectedCard);
   if (!card) return null;
-  const { default: QRCode } = await import("qrcode");
-  return { ...card, image: await QRCode.toDataURL(card.qr, { width: 480 }) };
+  if (card.expired) return card;
+  const [{ default: QRCode }, { drawCard }] = await Promise.all([import("qrcode"), import("./cardImage.js")]);
+  const canvas = await drawCard(document.createElement("canvas"), QRCode, {
+    fullName: guest.fullName, staffId: guest.identifier, department: guest.department, cardType: card.cardType, qr: card.qr,
+  }, { name: event.name, date: formatEventDate(event.date) });
+  return { ...card, image: canvas.toDataURL("image/png") };
 }
 
 export default function GuestCardDialog({ event, guest, close }) {
@@ -17,11 +23,15 @@ export default function GuestCardDialog({ event, guest, close }) {
   const [notice, setNotice] = useState("");
   const [loadVersion, setLoadVersion] = useState(0);
 
+  // Admin re-polls every 2 s, so depend on the printed fields rather than the objects.
+  const { id: eventId, name: eventName, date: eventDate } = event;
+  const { id: guestId, fullName, identifier, department } = guest;
   useEffect(() => {
     let current = true;
     async function load() {
       try {
-        const result = await requestCard(event, guest.id, "view");
+        const result = await requestCard({ id: eventId, name: eventName, date: eventDate },
+          { id: guestId, fullName, identifier, department }, "view");
         if (current) setCard(result);
       } catch (issue) {
         if (current) setError(issue.message || "Couldn’t load the guest QR.");
@@ -31,14 +41,14 @@ export default function GuestCardDialog({ event, guest, close }) {
     }
     queueMicrotask(() => { if (current) void load(); });
     return () => { current = false; };
-  }, [event, guest.id, loadVersion]);
+  }, [eventId, eventName, eventDate, guestId, fullName, identifier, department, loadVersion]);
 
   async function save(action) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      setCard(await requestCard(event, guest.id, action, action === "replace" ? card.cardId : undefined));
+      setCard(await requestCard(event, guest, action, action === "replace" ? card.cardId : undefined));
       setNotice("New QR generated.");
     } catch (issue) {
       // A lost response can still mean the replacement committed. Reload before offering a download.
@@ -64,7 +74,7 @@ export default function GuestCardDialog({ event, guest, close }) {
           <p>{card.cardType === "gold" ? "Gold · Manager" : "Blue · Staff"}</p>
           {card.expired
             ? <p className="field-error">This QR has expired. Regenerate it to issue a new card.</p>
-            : <img src={card.image} width="220" height="220" alt={`QR code for ${guest.fullName}`} />}
+            : <img src={card.image} width="324" height="204" alt={`Drink Pass card for ${guest.fullName}`} />}
         </div>
       )}
       {confirming ? (
@@ -79,7 +89,7 @@ export default function GuestCardDialog({ event, guest, close }) {
       ) : (
         <div className="guest-card-actions">
           {card && !card.expired && !busy && (
-            <a className="button button-primary" href={card.image} download={`drink-pass-${filename}.png`}>Download QR</a>
+            <a className="button button-primary" href={card.image} download={`drink-pass-card-${filename}.png`}>Download card</a>
           )}
           {card && <button type="button" className="button button-secondary" disabled={busy}
             onClick={() => { setNotice(""); setConfirming(true); }}>Regenerate QR</button>}
