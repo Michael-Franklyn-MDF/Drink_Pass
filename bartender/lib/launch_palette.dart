@@ -5,7 +5,7 @@ import 'dart:ui';
 /// drinkpass_splash_background on Android, and LaunchScreen on iOS.
 const appBlack = Color(0xff0b0b0c);
 
-/// The launch screen is black too. The logo keeps its own gold and teal.
+/// The launch screen is black too. The logo keeps its own white and violet.
 const splashBackground = appBlack;
 
 const launchMarkSize = 88.0;
