@@ -68,11 +68,11 @@ let assets;
 function loadAssets() {
   assets ??= Promise.all([
     ...[500, 600, 700, 800].map((weight) => document.fonts.load(font(weight, 16))),
-    // The served lockup is drawn for dark backgrounds; recolour its cream parts to navy.
+    // The lockup is drawn for dark backgrounds; recolour its light parts to ink for the white card.
     fetch("/assets/brand/lockup-horizontal.svg").then((response) => {
       if (!response.ok) throw new Error("Couldn’t load the Drink Pass logo.");
       return response.text();
-    }).then((svg) => loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replaceAll("#F7F3E8", "#0F1A2B"))}`)),
+    }).then((svg) => loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replaceAll("#FFFFFF", "#1C1C1E").replaceAll("#F7F3E8", "#0F1A2B"))}`)),
   ]).then((loaded) => ({ logo: loaded.at(-1) })).catch((error) => {
     assets = undefined;
     throw error;

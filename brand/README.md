@@ -1,12 +1,14 @@
 # Drink Pass brand
 
-Two logo concepts, each in its own folder with the same set of files:
+Three logo concepts, each in its own folder with the same set of files:
 
+- `served/` (active): a coupe glass with a violet tick, the bartender's
+  go-ahead. Black, white and violet, matching the apps.
 - `scan-glass/`: three QR finder squares and a gold tumbler ("scan to pour")
 - `keyhole/`: a gold tile with a keyhole that reads as a glass ("your pass unlocks the bar")
 
-Open `<concept>/preview.html` in a browser to see every asset on navy and
-ivory at 16–512px, plus a pass mock at card size.
+Open `<concept>/preview.html` in a browser to see its assets at several sizes
+on dark and light backgrounds.
 
 ## Switching the logo used by the apps
 
@@ -33,7 +35,20 @@ launch screens).
 | `app-icon-foreground.svg` / `app-icon-monochrome.svg` | Android adaptive icon layers, inside the safe zone |
 | `favicon.svg` | Browser tab icon, rounded navy tile |
 
-## Palette ("Gold lounge")
+## Served palette
+
+| Name | Hex | Use |
+| --- | --- | --- |
+| Black | `#0B0B0C` | App icon, favicon and launch background |
+| Ink | `#1C1C1E` | The glass on light backgrounds |
+| White | `#FFFFFF` | The glass on dark backgrounds |
+| Violet | `#8B7BFF` | The tick |
+
+The one-colour marks draw the tick in the same colour as the glass. The
+printed card recolours the white parts of the lockup to ink
+(`src/cardImage.js`).
+
+## Gold lounge palette (scan-glass and keyhole)
 
 | Name | Hex | Use |
 | --- | --- | --- |
@@ -52,6 +67,9 @@ outlines (no font needed). Space Grotesk is licensed under the SIL Open Font
 License 1.1.
 
 ## Small sizes
+
+- Served: no simplification needed; the tick is a 12-unit stroke on the 120
+  grid, so it stays visible at 16px.
 
 - Scan glass: the app icon and favicon use heavier finder rings (11px instead
   of 8px on the 120 grid), bigger inner squares and a bigger lime so the QR
